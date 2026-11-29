@@ -24,34 +24,7 @@ function parts(iso: IsoDate): [number, number, number] {
 export function formatDate(iso: IsoDate): string {
   const [y, m, d] = parts(iso);
   const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  return `${DOWS[dow]} ${d} ${MONTHS[m - 1].slice(0, 3)}`;
-}
-
-function nextDay(iso: IsoDate): IsoDate {
-  const [y, m, d] = parts(iso);
-  const t = new Date(Date.UTC(y, m - 1, d + 1));
-  return isoDate(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate());
-}
-
-/** Group dates into readable ranges: ["Mon 3 Jun – Fri 7 Jun", "Tue 2 Jul"]. */
-export function formatDateRanges(dates: IsoDate[]): string[] {
-  const sorted = [...dates].sort();
-  const out: string[] = [];
-  let start: IsoDate | null = null;
-  let prev: IsoDate | null = null;
-  const flush = () => {
-    if (start && prev) out.push(start === prev ? formatDate(start) : `${formatDate(start)} – ${formatDate(prev)}`);
-  };
-  for (const d of sorted) {
-    if (prev && nextDay(prev) === d) {
-      prev = d;
-      continue;
-    }
-    flush();
-    start = prev = d;
-  }
-  flush();
-  return out;
+  return `${DOWS[dow]} ${MONTHS[m - 1].slice(0, 3)} ${d}`; // same shape as the backend's date ranges
 }
 
 export function formatTimestamp(ts: string | null | undefined): string {

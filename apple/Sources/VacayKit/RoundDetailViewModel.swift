@@ -1,77 +1,8 @@
 import Foundation
 import Observation
 
-/// What the status banner at the top of a round says to the signed-in person.
-public enum StatusBanner: Equatable, Sendable {
-    case youreUp
-    case waitingOnManager
-    case peopleAhead(Int)
-    case returned(note: String?)
-    case approved
-    case skipped
-    case notOpenYet
-    case closed
-    case notInQueue
-
-    public var text: String {
-        switch self {
-        case .youreUp: "You're up"
-        case .waitingOnManager: "Waiting on manager"
-        case .peopleAhead(0): "You're next"
-        case .peopleAhead(1): "1 person ahead of you"
-        case .peopleAhead(let n): "\(n) people ahead of you"
-        case .returned(let note):
-            if let note, !note.isEmpty { "Returned: \(note)" } else { "Returned by manager" }
-        case .approved: "Approved"
-        case .skipped: "Skipped. Ask your manager if you still want to bid."
-        case .notOpenYet: "This round hasn't opened yet"
-        case .closed: "This round is closed"
-        case .notInQueue: "You're not in this round's queue"
-        }
-    }
-
-    public enum Tone: Sendable { case action, info, success, warning }
-
-    public var tone: Tone {
-        switch self {
-        case .youreUp: .action
-        case .approved: .success
-        case .returned, .skipped: .warning
-        default: .info
-        }
-    }
-
-    /// Computes the banner for `staffId` in `detail`.
-    public static func make(for staffId: Int, in detail: RoundDetail) -> StatusBanner {
-        guard let index = detail.queue.firstIndex(where: { $0.staff.id == staffId }) else {
-            switch detail.round.status {
-            case .draft: return .notOpenYet
-            case .closed: return .closed
-            case .open: return .notInQueue
-            }
-        }
-        let entry = detail.queue[index]
-        switch entry.state {
-        case .approved: return .approved
-        case .skipped: return .skipped
-        default: break
-        }
-        switch detail.round.status {
-        case .draft: return .notOpenYet
-        case .closed: return .closed
-        case .open: break
-        }
-        switch entry.state {
-        case .current: return .youreUp
-        case .pendingApproval: return .waitingOnManager
-        case .returned: return .returned(note: entry.bid?.note)
-        case .waiting:
-            let ahead = detail.queue[..<index].filter { !$0.state.isFinished }.count
-            return .peopleAhead(ahead)
-        case .approved, .skipped: return .approved // handled above
-        }
-    }
-}
+// The backend decides the wording and what each person may do (`viewer` and `manager` on
+// RoundDetail). This model keeps only the in-progress day selection and the network calls.
 
 @MainActor
 @Observable
@@ -87,8 +18,8 @@ public final class RoundDetailViewModel {
     public private(set) var selection: Set<DayDate> = []
 
     @ObservationIgnored public let client: APIClient
-    /// Bid whose (returned) dates we already copied into `selection`, so polling doesn't clobber edits.
-    @ObservationIgnored private var prefilledBidId: Int?
+    /// Returned-bid dates we already copied into `selection`, so polling doesn't clobber edits.
+    @ObservationIgnored private var prefilled: [DayDate] = []
 
     public init(roundId: Int, me: Staff, client: APIClient, detail: RoundDetail? = nil) {
         self.roundId = roundId
@@ -102,29 +33,11 @@ public final class RoundDetailViewModel {
 
     public var round: Round? { detail?.round }
     public var queue: [QueueEntry] { detail?.queue ?? [] }
-    public var myEntry: QueueEntry? { queue.first { $0.staff.id == me.id } }
-    public var banner: StatusBanner? { detail.map { StatusBanner.make(for: me.id, in: $0) } }
-    public var allotment: Int { me.allotmentDays }
+    public var banner: Banner? { detail?.viewer.banner }
+    public var manager: ManagerPanel? { detail?.manager }
+    public var allotment: Int { detail?.viewer.allotmentDays ?? me.allotmentDays }
     public var isManager: Bool { me.isManager }
-
-    /// It's my turn: round open, I'm the current person, and I have no bid awaiting approval.
-    public var canBid: Bool {
-        guard let round, round.status == .open, round.currentStaffId == me.id else { return false }
-        return myEntry?.state == .current || myEntry?.state == .returned
-    }
-
-    public var currentEntry: QueueEntry? {
-        guard let id = round?.currentStaffId else { return nil }
-        return queue.first { $0.staff.id == id }
-    }
-
-    /// The bid waiting for the manager, if any.
-    public var pendingEntry: QueueEntry? {
-        queue.first { $0.state == .pendingApproval && $0.bid != nil }
-    }
-
-    public var canOpen: Bool { isManager && round?.status == .draft }
-    public var canSkip: Bool { isManager && round?.status == .open && round?.currentStaffId != nil }
+    public var canBid: Bool { detail?.viewer.canBid ?? false }
 
     public var counterText: String { "\(selection.count) of \(allotment) days" }
     public var canSubmit: Bool { canBid && !selection.isEmpty && selection.count <= allotment && !isWorking }
@@ -193,12 +106,12 @@ public final class RoundDetailViewModel {
         await perform { try await self.client.send(API.openRound(self.roundId)) }
     }
 
-    public func approve(_ bid: Bid) async {
-        await perform { try await self.client.send(API.approveBid(bid.id)) }
+    public func approve(bidId: Int) async {
+        await perform { try await self.client.send(API.approveBid(bidId)) }
     }
 
-    public func returnBid(_ bid: Bid, note: String) async {
-        await perform { try await self.client.send(API.returnBid(bid.id, note: note)) }
+    public func returnBid(bidId: Int, note: String) async {
+        await perform { try await self.client.send(API.returnBid(bidId, note: note)) }
     }
 
     public func skipCurrent() async {
@@ -226,11 +139,8 @@ public final class RoundDetailViewModel {
 
     /// When a bid comes back returned, start the person from their previous picks.
     private func prefillFromReturnedBid() {
-        guard canBid, let entry = myEntry, entry.state == .returned,
-              let bid = entry.bid, bid.id != prefilledBidId else { return }
-        prefilledBidId = bid.id
-        if selection.isEmpty {
-            selection = Set(bid.dates.prefix(allotment))
-        }
+        guard canBid, let dates = detail?.viewer.prefillDates, !dates.isEmpty, dates != prefilled else { return }
+        prefilled = dates
+        if selection.isEmpty { selection = Set(dates) }
     }
 }

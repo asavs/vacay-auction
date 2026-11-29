@@ -19,6 +19,7 @@ export interface Round {
   name: string;
   year: number;
   status: RoundStatus;
+  status_label: string;
   max_off_per_day: number;
   current_staff_id: number | null;
 }
@@ -29,7 +30,8 @@ export interface Bid {
   id: number;
   round_id: number;
   staff_id: number;
-  dates: IsoDate[];
+  dates: IsoDate[]; // empty for other people's bids unless you are the manager
+  date_ranges: string[]; // e.g. "Mon Jul 5 – Wed Jul 7"
   status: BidStatus;
   note: string | null;
   submitted_at: string | null;
@@ -41,6 +43,9 @@ export type QueueState = "waiting" | "current" | "pending_approval" | "returned"
 export interface QueueEntry {
   staff: Staff;
   state: QueueState;
+  state_label: string;
+  detail: string; // line under the name, worded by the backend
+  is_you: boolean;
   bid: Bid | null;
 }
 
@@ -54,6 +59,47 @@ export interface RoundDetail {
   round: Round;
   queue: QueueEntry[]; // ordered by seniority
   calendar: CalendarDay[]; // only dates with count > 0
+  viewer: Viewer;
+  manager: ManagerPanel | null; // managers only
+}
+
+// Everything below is decided by the backend (backend/src/view.rs); clients only draw it.
+
+export type BannerKind = "up" | "pending" | "waiting" | "returned" | "approved" | "skipped" | "draft" | "closed";
+export type Tone = "action" | "info" | "success" | "warning";
+
+export interface Banner {
+  kind: BannerKind;
+  tone: Tone;
+  title: string;
+  body: string | null;
+}
+
+export interface Viewer {
+  staff_id: number;
+  is_manager: boolean;
+  banner: Banner | null;
+  can_bid: boolean;
+  allotment_days: number;
+  prefill_dates: IsoDate[];
+  approved_dates: IsoDate[];
+  approved_ranges: string[];
+}
+
+export interface Review {
+  bid_id: number;
+  staff_name: string;
+  title: string;
+  dates: IsoDate[];
+  date_ranges: string[];
+  submitted_at: string | null;
+}
+
+export interface ManagerPanel {
+  message: string | null;
+  can_open: boolean;
+  review: Review | null;
+  skip_staff_name: string | null;
 }
 
 // Request bodies

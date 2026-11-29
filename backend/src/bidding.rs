@@ -7,6 +7,7 @@ use chrono::{Datelike, NaiveDate, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::*;
+use crate::view;
 
 #[derive(Debug)]
 pub enum Error {
@@ -99,6 +100,7 @@ fn round_from_row(r: &Row) -> rusqlite::Result<Round> {
         id: r.get(0)?,
         name: r.get(1)?,
         year: r.get(2)?,
+        status_label: view::status_label(&r.get::<_, String>(3)?),
         status: r.get(3)?,
         max_off_per_day: r.get(4)?,
         current_staff_id: r.get(5)?,
@@ -148,6 +150,7 @@ fn bid_from_row(r: &Row) -> rusqlite::Result<Bid> {
         id: r.get(0)?,
         round_id: r.get(1)?,
         staff_id: r.get(2)?,
+        date_ranges: view::date_ranges(&dates),
         dates,
         status: r.get(4)?,
         note: r.get(5)?,
@@ -234,7 +237,14 @@ pub fn round_detail(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
                 _ if round.current_staff_id == Some(staff.id) => "current",
                 _ => "waiting",
             };
-            QueueEntry { staff, state: state.to_string(), bid }
+            QueueEntry {
+                staff,
+                state: state.to_string(),
+                state_label: view::state_label(state),
+                detail: String::new(),
+                is_you: false,
+                bid,
+            }
         })
         .collect();
 
@@ -243,7 +253,7 @@ pub fn round_detail(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
         .map(|(date, count)| CalendarDay { full: count >= round.max_off_per_day, date, count })
         .collect();
 
-    Ok(RoundDetail { round, queue, calendar })
+    Ok(RoundDetail { round, queue, calendar, viewer: None, manager: None })
 }
 
 // ---------------------------------------------------------------- queue movement
@@ -389,6 +399,9 @@ pub fn skip_current(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
     let current = round
         .current_staff_id
         .ok_or_else(|| Error::Conflict("nobody is currently up".into()))?;
+    if bid_for(conn, round_id, current)?.is_some_and(|b| b.status == "pending") {
+        return Err(Error::Conflict("they have a bid waiting; approve or return it instead".into()));
+    }
     let tx = conn.unchecked_transaction()?;
     let ts = now();
     upsert_bid(&tx, round_id, current, &[], "skipped", None, Some(&ts))?;

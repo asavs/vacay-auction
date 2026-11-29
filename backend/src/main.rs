@@ -3,6 +3,7 @@ mod bidding;
 mod db;
 mod feed;
 mod models;
+mod view;
 
 use axum::Router;
 use tower_http::{cors::CorsLayer, services::ServeDir};

@@ -28,6 +28,8 @@ pub struct Round {
     pub year: i32,
     /// "draft" | "open" | "closed"
     pub status: String,
+    /// Display text for `status`.
+    pub status_label: String,
     pub max_off_per_day: i64,
     pub current_staff_id: Option<i64>,
 }
@@ -38,6 +40,8 @@ pub struct Bid {
     pub round_id: i64,
     pub staff_id: i64,
     pub dates: Vec<String>,
+    /// `dates` as readable runs, e.g. "Mon Jul 5 – Wed Jul 7".
+    pub date_ranges: Vec<String>,
     /// "pending" | "approved" | "returned" | "skipped"
     pub status: String,
     pub note: Option<String>,
@@ -50,6 +54,11 @@ pub struct QueueEntry {
     pub staff: Staff,
     /// "waiting" | "current" | "pending_approval" | "returned" | "approved" | "skipped"
     pub state: String,
+    /// Display text for `state`.
+    pub state_label: String,
+    /// One line under the name, already filtered for whoever is asking.
+    pub detail: String,
+    pub is_you: bool,
     pub bid: Option<Bid>,
 }
 
@@ -65,6 +74,55 @@ pub struct RoundDetail {
     pub round: Round,
     pub queue: Vec<QueueEntry>,
     pub calendar: Vec<CalendarDay>,
+    /// What the caller sees and may do. Filled in by `view::decorate`.
+    pub viewer: Option<Viewer>,
+    /// Present for managers only.
+    pub manager: Option<ManagerPanel>,
+}
+
+/// Status message at the top of a round. `kind` picks the icon, `tone` the colour.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Banner {
+    /// "up" | "pending" | "waiting" | "returned" | "approved" | "skipped" | "draft" | "closed"
+    pub kind: String,
+    /// "action" | "info" | "success" | "warning"
+    pub tone: String,
+    pub title: String,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Viewer {
+    pub staff_id: i64,
+    pub is_manager: bool,
+    /// None when the caller is not in the queue (a manager).
+    pub banner: Option<Banner>,
+    pub can_bid: bool,
+    pub allotment_days: i64,
+    /// Days to preselect when revising a returned bid.
+    pub prefill_dates: Vec<String>,
+    pub approved_dates: Vec<String>,
+    pub approved_ranges: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ManagerPanel {
+    pub message: Option<String>,
+    pub can_open: bool,
+    /// The bid waiting for a decision, if any.
+    pub review: Option<Review>,
+    /// Set when the person who is up can be skipped.
+    pub skip_staff_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Review {
+    pub bid_id: i64,
+    pub staff_name: String,
+    pub title: String,
+    pub dates: Vec<String>,
+    pub date_ranges: Vec<String>,
+    pub submitted_at: Option<String>,
 }
 
 // ---- request bodies ----

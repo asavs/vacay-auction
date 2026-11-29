@@ -40,10 +40,14 @@ public struct Round: Identifiable, Hashable, Codable, Sendable {
     public var name: String
     public var year: Int
     public var status: RoundStatus
+    /// Display text for `status`, worded by the backend.
+    public var statusLabel: String
     public var maxOffPerDay: Int
     public var currentStaffId: Int?
 
-    public init(id: Int, name: String, year: Int, status: RoundStatus, maxOffPerDay: Int, currentStaffId: Int?) {
+    public init(id: Int, name: String, year: Int, status: RoundStatus, statusLabel: String = "",
+                maxOffPerDay: Int, currentStaffId: Int?) {
+        self.statusLabel = statusLabel
         self.id = id
         self.name = name
         self.year = year
@@ -64,7 +68,10 @@ public struct Bid: Identifiable, Hashable, Codable, Sendable {
     public var id: Int
     public var roundId: Int
     public var staffId: Int
+    /// Empty for other people's bids unless you are the manager.
     public var dates: [DayDate]
+    /// `dates` as readable runs, e.g. "Mon Jul 5 – Wed Jul 7".
+    public var dateRanges: [String]
     public var status: BidStatus
     public var note: String?
     /// Timestamps are kept as opaque strings; the UI only displays them.
@@ -79,25 +86,15 @@ public enum QueueState: String, Codable, Sendable {
     case returned
     case approved
     case skipped
-
-    public var label: String {
-        switch self {
-        case .waiting: "Waiting"
-        case .current: "Up now"
-        case .pendingApproval: "Pending approval"
-        case .returned: "Returned"
-        case .approved: "Approved"
-        case .skipped: "Skipped"
-        }
-    }
-
-    /// True once this person no longer holds up the queue.
-    public var isFinished: Bool { self == .approved || self == .skipped }
 }
 
 public struct QueueEntry: Hashable, Codable, Sendable, Identifiable {
     public var staff: Staff
     public var state: QueueState
+    public var stateLabel: String
+    /// Line under the name, already filtered for whoever is signed in.
+    public var detail: String
+    public var isYou: Bool
     public var bid: Bid?
 
     public var id: Int { staff.id }
@@ -115,6 +112,54 @@ public struct RoundDetail: Hashable, Codable, Sendable {
     public var queue: [QueueEntry]
     /// Only dates with count > 0.
     public var calendar: [CalendarDay]
+    /// What the signed-in person sees and may do.
+    public var viewer: Viewer
+    /// Present for managers only.
+    public var manager: ManagerPanel?
+}
+
+// MARK: - Decided by the backend (backend/src/view.rs); clients only draw these.
+
+/// Status message at the top of a round. `kind` picks the icon, `tone` the colour.
+public struct Banner: Hashable, Codable, Sendable {
+    /// "up", "pending", "waiting", "returned", "approved", "skipped", "draft" or "closed".
+    public var kind: String
+    /// "action", "info", "success" or "warning".
+    public var tone: String
+    public var title: String
+    public var body: String?
+}
+
+public struct Viewer: Hashable, Codable, Sendable {
+    public var staffId: Int
+    public var isManager: Bool
+    public var banner: Banner?
+    public var canBid: Bool
+    public var allotmentDays: Int
+    /// Days to preselect when revising a returned bid.
+    public var prefillDates: [DayDate]
+    public var approvedDates: [DayDate]
+    public var approvedRanges: [String]
+}
+
+public struct Review: Hashable, Codable, Sendable, Identifiable {
+    public var bidId: Int
+    public var staffName: String
+    public var title: String
+    public var dates: [DayDate]
+    public var dateRanges: [String]
+    public var submittedAt: String?
+
+    public var id: Int { bidId }
+}
+
+public struct ManagerPanel: Hashable, Codable, Sendable {
+    public var message: String?
+    public var canOpen: Bool
+    /// The bid waiting for a decision, if any.
+    public var review: Review?
+    /// Set when the person who is up can be skipped.
+    public var skipStaffName: String?
 }
 
 // MARK: - Request bodies

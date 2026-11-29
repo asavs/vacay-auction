@@ -116,7 +116,7 @@ final class APIClientTests: XCTestCase {
     func testSubmitBidRoundTripThroughStub() async throws {
         StubURLProtocol.handler = { _ in
             (200, Data("""
-            { "id": 40, "round_id": 3, "staff_id": 2, "dates": ["2027-01-02", "2027-03-04"],
+            { "id": 40, "round_id": 3, "staff_id": 2, "dates": ["2027-01-02", "2027-03-04"], "date_ranges": ["Sat Jan 2", "Thu Mar 4"],
               "status": "pending", "note": null, "submitted_at": "2027-01-01T00:00:00Z", "decided_at": null }
             """.utf8))
         }

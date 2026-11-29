@@ -1,4 +1,4 @@
-// App shell: "who are you?" gate, header, and a tiny hash router.
+// App shell: "who are you?" gate and a tiny hash router. Each screen draws its own toolbar.
 //
 // Routes:  #/  round list   ·   #/rounds/:id  round detail   ·   #/staff  staff admin (manager)
 
@@ -8,7 +8,6 @@ import { useFlash } from "./flash";
 import { navigate } from "./nav";
 import type { Staff } from "./types";
 import { Picker } from "./views/Picker";
-import { CalendarFeed } from "./components/CalendarFeed";
 import { RoundList } from "./views/RoundList";
 import { RoundView } from "./views/RoundView";
 import { StaffAdmin } from "./views/StaffAdmin";
@@ -83,7 +82,7 @@ export function App() {
   if (auth.kind === "error") {
     return (
       <main className="page page-narrow">
-        <div className="card">
+        <div className="list list-padded">
           <h2>Couldn't load</h2>
           <p className="muted">{auth.message}</p>
           <div className="row">
@@ -100,33 +99,9 @@ export function App() {
   const roundMatch = hash.match(/^#\/rounds\/(\d+)$/);
 
   let page;
-  if (roundMatch) page = <RoundView key={roundMatch[1]} me={me} roundId={Number(roundMatch[1])} />;
+  if (roundMatch) page = <RoundView key={roundMatch[1]} roundId={Number(roundMatch[1])} />;
   else if (hash === "#/staff" && isManager) page = <StaffAdmin />;
-  else page = <RoundList me={me} />;
+  else page = <RoundList me={me} onSwitchUser={switchUser} />;
 
-  const onRounds = hash === "#/" || hash.startsWith("#/rounds");
-
-  return (
-    <>
-      <header className="topbar">
-        <div className="topbar-inner">
-          <a href="#/" className="brand">Vacay<span className="brand-sub">bidding</span></a>
-          <nav className="nav">
-            <a href="#/" className={`nav-link${onRounds ? " is-active" : ""}`} aria-current={onRounds ? "page" : undefined}>Rounds</a>
-            {isManager && (
-              <a href="#/staff" className={`nav-link${hash === "#/staff" ? " is-active" : ""}`} aria-current={hash === "#/staff" ? "page" : undefined}>Staff</a>
-            )}
-          </nav>
-          <div className="who">
-            <span className="who-name">
-              {me.name}
-              {isManager && <span className="pill pill-role">manager</span>}
-            </span>
-            <button type="button" className="btn-link" onClick={switchUser}>Switch user</button>
-          </div>
-        </div>
-      </header>
-      <main className="page">{page}<CalendarFeed me={me} /></main>
-    </>
-  );
+  return <main className={`page${roundMatch ? " page-wide" : ""}`}>{page}</main>;
 }

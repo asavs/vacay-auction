@@ -55,6 +55,19 @@ Base path `/api`, JSON, snake_case. Every call except `GET /api/staff` needs an 
 
 The bidding rules live in `backend/src/bidding.rs`.
 
+## What the backend decides
+
+The clients are meant to be thin. `GET /api/rounds/{id}` (and every action that returns a round) is tailored to whoever is asking, by `backend/src/view.rs`:
+
+- `viewer`: the status banner (kind, tone, title, body), whether you can bid, your allotment, days to preselect on a returned bid, your approved days.
+- `manager` (managers only): the message to show, whether the round can be opened, the bid to review, who can be skipped.
+- Each queue entry carries `state_label`, a `detail` line and `is_you`; bids carry `date_ranges` ("Mon Jul 5 – Wed Jul 7"); rounds carry `status_label`.
+- Staff get other people's day counts, not their dates or return notes. Managers see everything.
+
+Clients keep only what is local to the screen: the days being picked, layout, icons and colours. To change wording or who may do what, edit `view.rs`, not the clients. The web and Apple apps work this way; the Windows app still computes its own and ignores the new fields.
+
+Both apps use the Apple system palette (blue for action, green approved, orange returned or partly taken, purple awaiting approval, grey for waiting and full). The web values are at the top of `web/src/styles.css`.
+
 ## Calendar feed
 
 `GET /feeds/<token>.ics` is a standard calendar subscription feed, so approved days show up in Apple Calendar, Google Calendar or Outlook. Staff get their own days; a manager's feed shows everyone's. It needs no header: the token in the link is the credential, so treat the link as private. The web app has an "Add to your calendar" card; the Apple and Windows apps do not link to it yet. Calendar apps on other devices need the backend at an address they can reach, not `localhost`.

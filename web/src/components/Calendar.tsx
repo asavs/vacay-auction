@@ -40,9 +40,9 @@ export const Calendar = memo(function Calendar({
   return (
     <div className="calendar">
       <div className="cal-legend">
-        {selectable && <span><i className="sw sw-selected" />Your picks</span>}
+        {selectable && <span><i className="sw sw-selected" />Your pick</span>}
         {highlight.size > 0 && <span><i className="sw sw-highlight" />{highlightLabel}</span>}
-        <span><i className="sw sw-count">2</i>People off</span>
+        <span><i className="sw sw-count" />Partly taken (count)</span>
         <span><i className="sw sw-full" />Full</span>
       </div>
       <div className="cal-months">
@@ -62,12 +62,13 @@ export const Calendar = memo(function Calendar({
                   "cal-day",
                   isSel && "is-selected",
                   isFull && "is-full",
+                  info && !isFull && "has-count",
                   highlight.has(iso) && "is-highlight",
                 ].filter(Boolean).join(" ");
                 const content = (
                   <>
                     <span className="cal-num">{i + 1}</span>
-                    {info && <span className="cal-count">{info.full ? "full" : info.count}</span>}
+                    <span className="cal-count">{info && !info.full ? info.count : ""}</span>
                   </>
                 );
                 return selectable ? (

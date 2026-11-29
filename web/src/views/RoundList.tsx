@@ -1,19 +1,23 @@
-// Round list. Managers also get the create-round form.
+// Home: rounds, plus Staff and New round for managers.
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { CalendarFeed } from "../components/CalendarFeed";
 import { Field } from "../components/Field";
+import { Icon } from "../components/Icon";
+import { Sheet } from "../components/Sheet";
+import { IconButton, Toolbar } from "../components/Toolbar";
 import { useFlash } from "../flash";
 import { navigate } from "../nav";
-import type { Round, RoundStatus, Staff } from "../types";
+import type { Round, Staff } from "../types";
 
-export const STATUS_LABEL: Record<RoundStatus, string> = { draft: "Draft", open: "Open", closed: "Closed" };
 const AUTO_NAV_KEY = "vacay.autoNav";
 
-export function RoundList({ me }: { me: Staff }) {
+export function RoundList({ me, onSwitchUser }: { me: Staff; onSwitchUser: () => void }) {
   const isManager = me.role === "manager";
   const [rounds, setRounds] = useState<Round[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -40,35 +44,60 @@ export function RoundList({ me }: { me: Staff }) {
 
   return (
     <>
-      <div className="page-head">
-        <h1>Bidding rounds</h1>
-        <button type="button" className="btn btn-small" onClick={() => void load()}>Refresh</button>
-      </div>
-      <div className="stack">
+      <Toolbar
+        left={<button type="button" className="glass" onClick={onSwitchUser}>Switch user</button>}
+        right={
+          <>
+            <IconButton icon="refresh" label="Refresh" onClick={() => void load()} />
+            {isManager && <IconButton icon="plus" label="New round" onClick={() => setCreating(true)} />}
+          </>
+        }
+      />
+      <h1 className="large-title">Hi, {me.name}</h1>
+
+      <h2 className="section-head">Rounds</h2>
+      <div className="list">
         {error ? (
-          <div className="card"><p className="error-text">{error}</p></div>
+          <p className="list-padded error-text">{error}</p>
         ) : rounds == null ? (
-          <p className="muted">Loading rounds…</p>
+          <p className="list-padded muted">Loading rounds…</p>
         ) : rounds.length === 0 ? (
-          <div className="card muted">{isManager ? "No rounds yet. Create one below." : "No bidding rounds are open yet."}</div>
+          <p className="list-padded muted">{isManager ? "No rounds yet. Create one to get started." : "No rounds yet."}</p>
         ) : (
           rounds.map((r) => (
-            <a key={r.id} href={`#/rounds/${r.id}`} className="card card-link">
-              <div className="card-link-main">
+            <a key={r.id} href={`#/rounds/${r.id}`} className="list-item">
+              <span className="item-main">
                 <strong>{r.name}</strong>
-                <span className="muted small">{r.year} · up to {r.max_off_per_day} off per day</span>
-              </div>
-              <span className={`pill pill-${r.status}`}>{STATUS_LABEL[r.status] ?? r.status}</span>
+                <span className="muted small">{r.year} · max {r.max_off_per_day} off per day</span>
+              </span>
+              <span className={`status status-${r.status}`}>{r.status_label}</span>
+              <Icon name="chevron" className="chevron" size={16} />
             </a>
           ))
         )}
       </div>
-      {isManager && <CreateRoundForm />}
+
+      {isManager && (
+        <>
+          <h2 className="section-head">Manage</h2>
+          <div className="list">
+            <a href="#/staff" className="list-item">
+              <Icon name="people" className="item-icon" size={22} />
+              <span className="item-main">Staff</span>
+              <Icon name="chevron" className="chevron" size={16} />
+            </a>
+          </div>
+        </>
+      )}
+
+      <CalendarFeed me={me} />
+
+      {isManager && <CreateRoundSheet open={creating} onClose={() => setCreating(false)} />}
     </>
   );
 }
 
-function CreateRoundForm() {
+function CreateRoundSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { showMessage, showError } = useFlash();
   const nextYear = new Date().getFullYear() + 1;
   const [name, setName] = useState("");
@@ -76,16 +105,16 @@ function CreateRoundForm() {
   const [maxOff, setMaxOff] = useState("2");
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const create = async () => {
     setBusy(true);
     try {
       const round = await api.createRound({
-        name: name.trim(),
+        name: name.trim() || `${year} vacation bid`,
         year: parseInt(year, 10),
         max_off_per_day: parseInt(maxOff, 10),
       });
       showMessage(`Created "${round.name}".`, "success");
+      onClose();
       navigate(`#/rounds/${round.id}`);
     } catch (err) {
       showError(err);
@@ -95,12 +124,11 @@ function CreateRoundForm() {
   };
 
   return (
-    <form className="card form" onSubmit={submit}>
-      <h2>New round</h2>
-      <Field label="Name">
-        <input required autoComplete="off" placeholder={`${nextYear} vacation bid`} value={name} onChange={(e) => setName(e.target.value)} />
-      </Field>
-      <div className="form-row">
+    <Sheet title="New round" open={open} onClose={onClose} confirmLabel="Create" onConfirm={create} confirmDisabled={busy}>
+      <div className="list form-list">
+        <Field label="Name">
+          <input autoComplete="off" placeholder={`${year} vacation bid`} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
         <Field label="Year">
           <input type="number" required min={2000} max={2100} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
         </Field>
@@ -108,8 +136,7 @@ function CreateRoundForm() {
           <input type="number" required min={1} inputMode="numeric" value={maxOff} onChange={(e) => setMaxOff(e.target.value)} />
         </Field>
       </div>
-      <button type="submit" className="btn btn-primary" disabled={busy}>Create round</button>
-    </form>
+    </Sheet>
   );
 }
 

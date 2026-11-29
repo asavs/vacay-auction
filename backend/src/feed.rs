@@ -73,7 +73,7 @@ struct Event {
 }
 
 /// Collapse days into inclusive runs of consecutive dates.
-fn runs(mut days: Vec<NaiveDate>) -> Vec<(NaiveDate, NaiveDate)> {
+pub(crate) fn runs(mut days: Vec<NaiveDate>) -> Vec<(NaiveDate, NaiveDate)> {
     days.sort();
     days.dedup();
     let mut out: Vec<(NaiveDate, NaiveDate)> = Vec::new();

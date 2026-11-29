@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { Icon } from "../components/Icon";
 import type { Staff } from "../types";
 
 export function Picker({ onPick }: { onPick: (s: Staff) => Promise<void> }) {
@@ -29,35 +30,30 @@ export function Picker({ onPick }: { onPick: (s: Staff) => Promise<void> }) {
 
   return (
     <>
-      <div className="picker-head">
-        <h1 className="brand-big">Vacay</h1>
-        <p className="muted">Vacation bidding, in seniority order.</p>
+      <h1 className="large-title picker-title">Vacay</h1>
+      <p className="muted subtitle">Vacation bidding, in seniority order.</p>
+      <h2 className="section-head">Who are you?</h2>
+      <div className="list">
+        {error ? (
+          <div className="list-padded">
+            <p className="error-text">{error}</p>
+            <button type="button" className="btn" onClick={() => void load()}>Try again</button>
+          </div>
+        ) : staff == null ? (
+          <p className="list-padded muted">Loading staff…</p>
+        ) : staff.length === 0 ? (
+          <p className="list-padded muted">No staff have been added yet.</p>
+        ) : (
+          staff.map((s) => (
+            <button key={s.id} type="button" className="list-item" disabled={busy} onClick={() => void pick(s)}>
+              <span className="item-main">{s.name}</span>
+              <span className="item-side">{s.role === "manager" ? "Manager" : `#${s.seniority_rank}`}</span>
+              <Icon name="chevron" className="chevron" size={16} />
+            </button>
+          ))
+        )}
       </div>
-      <section className="card">
-        <h2>Who are you?</h2>
-        <p className="muted small">Prototype sign-in: pick your name. You can switch later.</p>
-        <div className="picker-list">
-          {error ? (
-            <>
-              <p className="error-text">{error}</p>
-              <button type="button" className="btn" onClick={() => void load()}>Try again</button>
-            </>
-          ) : staff == null ? (
-            <p className="muted">Loading staff…</p>
-          ) : staff.length === 0 ? (
-            <p className="muted">No staff have been added yet.</p>
-          ) : (
-            staff.map((s) => (
-              <button key={s.id} type="button" className="picker-item" disabled={busy} onClick={() => void pick(s)}>
-                <span className="picker-name">{s.name}</span>
-                <span className="picker-meta">
-                  {s.role === "manager" ? <span className="pill pill-role">manager</span> : `#${s.seniority_rank}`}
-                </span>
-              </button>
-            ))
-          )}
-        </div>
-      </section>
+      <p className="section-foot">Prototype sign-in: pick your name. You can switch later.</p>
     </>
   );
 }

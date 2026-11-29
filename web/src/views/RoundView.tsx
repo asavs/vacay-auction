@@ -2,29 +2,22 @@
 //   - Anyone in the queue: status banner, bid calendar on their turn, approved days afterwards.
 //   - Managers: open / approve / return (with note) / skip.
 //   - Everyone: the queue in seniority order.
+// The backend decides the wording and what each person may do (see `viewer` and `manager`
+// on RoundDetail); this file draws it and keeps only the in-progress day selection.
 // Polls GET /api/rounds/{id} every few seconds; state only changes when the data does.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
 import { Calendar } from "../components/Calendar";
 import { useFlash } from "../flash";
-import { formatDateRanges, formatTimestamp, plural } from "../format";
-import type { CalendarDay, IsoDate, QueueEntry, QueueState, Round, RoundDetail, Staff } from "../types";
-import { STATUS_LABEL } from "./RoundList";
+import { Confirm, type ConfirmRequest } from "../components/Confirm";
+import { Icon } from "../components/Icon";
+import { Sheet } from "../components/Sheet";
+import { BackButton, IconButton, Toolbar } from "../components/Toolbar";
+import { plural } from "../format";
+import type { Banner, CalendarDay, IsoDate, ManagerPanel as ManagerInfo, QueueEntry, Review, Round, RoundDetail, Viewer } from "../types";
 
 const POLL_MS = 5000;
-
-const STATE_LABEL: Record<QueueState, string> = {
-  waiting: "Waiting",
-  current: "Up now",
-  pending_approval: "Awaiting approval",
-  returned: "Returned",
-  approved: "Approved",
-  skipped: "Skipped",
-};
-
-// States that still need a turn (for "n people ahead of you").
-const UNFINISHED: ReadonlySet<QueueState> = new Set<QueueState>(["waiting", "current", "pending_approval", "returned"]);
 
 type Act = (fn: () => Promise<unknown>, successMsg?: string) => Promise<void>;
 
@@ -32,17 +25,15 @@ function isRoundDetail(x: unknown): x is RoundDetail {
   return !!x && typeof x === "object" && "round" in x && "queue" in x;
 }
 
-export function RoundView({ me, roundId }: { me: Staff; roundId: number }) {
+export function RoundView({ roundId }: { roundId: number }) {
   const { showMessage, showError } = useFlash();
   const [detail, setDetail] = useState<RoundDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const lastJson = useRef("");
 
   const accept = useCallback((d: RoundDetail) => {
-    setUpdatedAt(new Date());
     setLoadError(null);
     const json = JSON.stringify(d);
     if (json !== lastJson.current) {
@@ -92,37 +83,22 @@ export function RoundView({ me, roundId }: { me: Staff; roundId: number }) {
     }
   }, [accept, load, showError, showMessage]);
 
-  const header = (round?: Round) => (
-    <>
-      <a href="#/" className="back-link">← All rounds</a>
-      {round && (
-        <div className="page-head">
-          <div>
-            <h1>{round.name}</h1>
-            <p className="muted small">
-              <span className={`pill pill-${round.status}`}>{STATUS_LABEL[round.status] ?? round.status}</span>
-              {` ${round.year} · up to ${round.max_off_per_day} off per day`}
-            </p>
-          </div>
-          <div className="refresh">
-            <button type="button" className="btn btn-small" onClick={() => void load()}>Refresh</button>
-            <span className="muted small stamp">
-              {loadError
-                ? "Offline, retrying…"
-                : updatedAt && `Updated ${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`}
-            </span>
-          </div>
-        </div>
-      )}
-    </>
+  // This screen sits on a plain background, like the iOS detail view.
+  useEffect(() => {
+    document.body.classList.add("plain");
+    return () => document.body.classList.remove("plain");
+  }, []);
+
+  const toolbar = (
+    <Toolbar left={<BackButton />} right={<IconButton icon="refresh" label="Refresh" onClick={() => void load()} />} />
   );
 
   if (!detail) {
     return (
       <>
-        {header()}
+        {toolbar}
         {loadError ? (
-          <div className="card">
+          <div className="group">
             <p className="error-text">{loadError}</p>
             <button type="button" className="btn" onClick={() => void load()}>Try again</button>
           </div>
@@ -133,43 +109,42 @@ export function RoundView({ me, roundId }: { me: Staff; roundId: number }) {
     );
   }
 
-  const { round, queue, calendar } = detail;
-  const isManager = me.role === "manager";
-  const myIndex = queue.findIndex((e) => e.staff.id === me.id);
-  const mine = myIndex >= 0 ? queue[myIndex] : null;
-  const myTurn = !!mine && canBid(round, mine, me.id);
-  const pending = queue.find((e) => e.state === "pending_approval" && e.bid) ?? null;
-  // Exactly one calendar on screen: the bid picker, else the manager's pending-bid view, else a collapsible one.
-  const managerShowsCalendar = isManager && round.status === "open" && !!pending;
-  const myApproved = mine?.bid?.status === "approved" ? mine.bid.dates : [];
+  const { round, queue, calendar, viewer, manager } = detail;
+  // Exactly one calendar on screen: the bid picker, else the manager's review, else a collapsible one.
+  const showsOtherCalendar = viewer.can_bid || !!manager?.review;
 
   return (
     <>
-      {header(round)}
+      {toolbar}
+      <h1 className="large-title">{round.name}</h1>
+      <p className="muted subtitle">
+        {round.status_label} · {round.year} · max {round.max_off_per_day} off per day
+        {loadError && " · offline, retrying…"}
+      </p>
 
-      {mine && <MyBanner round={round} queue={queue} myIndex={myIndex} />}
+      {viewer.banner && <BannerView banner={viewer.banner} />}
 
-      {mine && myTurn && <BidPanel round={round} entry={mine} calendar={calendar} busy={busy} act={act} />}
+      {manager && <ManagerPanel round={round} info={manager} calendar={calendar} busy={busy} act={act} />}
 
-      {mine && !myTurn && myApproved.length > 0 && (
-        <section className="card">
-          <h2>Your approved days</h2>
-          <DateList dates={myApproved} />
+      {viewer.can_bid && <BidPanel round={round} viewer={viewer} calendar={calendar} busy={busy} act={act} />}
+
+      {!viewer.can_bid && viewer.approved_ranges.length > 0 && (
+        <section className="group">
+          <h3>Your approved days</h3>
+          <DateList ranges={viewer.approved_ranges} />
         </section>
       )}
 
-      {isManager && <ManagerPanel round={round} queue={queue} calendar={calendar} pending={pending} busy={busy} act={act} />}
+      <QueueSection queue={queue} />
 
-      <QueueCard queue={queue} me={me} />
-
-      {!myTurn && !managerShowsCalendar && round.status !== "draft" && (
-        <details className="card">
-          <summary><strong>Unit calendar</strong><span className="muted small"> – who's off when</span></summary>
+      {!showsOtherCalendar && round.status !== "draft" && (
+        <details className="group">
+          <summary><strong>Unit calendar</strong><span className="muted small"> · who's off when</span></summary>
           <Calendar
             year={round.year}
             days={calendar}
             maxOffPerDay={round.max_off_per_day}
-            highlight={new Set(myApproved)}
+            highlight={new Set(viewer.approved_dates)}
             highlightLabel="Your days"
           />
         </details>
@@ -178,73 +153,42 @@ export function RoundView({ me, roundId }: { me: Staff; roundId: number }) {
   );
 }
 
-function canBid(round: Round, entry: QueueEntry, meId: number): boolean {
+function BannerView({ banner }: { banner: Banner }) {
   return (
-    round.status === "open" &&
-    (entry.state === "current" || entry.state === "returned") &&
-    (round.current_staff_id == null || round.current_staff_id === meId)
+    <section className={`banner tone-${banner.tone}`}>
+      <Icon name={banner.kind} size={28} />
+      <div>
+        <h2>{banner.title}</h2>
+        {banner.body && <p>{banner.body}</p>}
+      </div>
+    </section>
   );
 }
 
-function DateList({ dates }: { dates: IsoDate[] }) {
+function DateList({ ranges }: { ranges: string[] }) {
   return (
     <ul className="date-list">
-      {formatDateRanges(dates).map((r) => <li key={r}>{r}</li>)}
+      {ranges.map((r) => <li key={r}>{r}</li>)}
     </ul>
   );
 }
 
-// ---------- staff pieces ----------
+// ---------- bidding ----------
 
-function MyBanner({ round, queue, myIndex }: { round: Round; queue: QueueEntry[]; myIndex: number }) {
-  const entry = queue[myIndex];
-  const banner = (kind: string, title: string, body?: string | null) => (
-    <section className={`banner banner-${kind}`}>
-      <h2>{title}</h2>
-      {body && <p>{body}</p>}
-    </section>
-  );
-
-  if (round.status === "draft") return banner("neutral", "Not open yet", "Your manager hasn't opened this round.");
-
-  const bid = entry.bid;
-  switch (entry.state) {
-    case "current":
-      return banner("up", "You're up", `Pick up to ${plural(entry.staff.allotment_days, "day")} below, then submit.`);
-    case "returned":
-      return banner("returned", `Returned${bid?.note ? `: ${bid.note}` : ""}`,
-        "Your manager sent your bid back. Adjust your days and submit again.");
-    case "pending_approval":
-      return banner("pending", "Waiting on manager",
-        bid ? `You asked for ${plural(bid.dates.length, "day")}${bid.submitted_at ? `, submitted ${formatTimestamp(bid.submitted_at)}` : ""}.` : null);
-    case "approved":
-      return banner("approved", "Approved", bid ? `${plural(bid.dates.length, "day")} locked in.` : null);
-    case "skipped":
-      return banner("skipped", "You were skipped", "Your turn passed. Talk to your manager if you still need to bid.");
-    case "waiting": {
-      if (round.status === "closed") return banner("neutral", "Round closed");
-      const ahead = queue.slice(0, myIndex).filter((e) => UNFINISHED.has(e.state)).length;
-      const who = queue.find((e) => e.staff.id === round.current_staff_id);
-      return banner("waiting",
-        ahead === 1 ? "1 person ahead of you" : `${ahead} people ahead of you`,
-        who ? `${who.staff.name} is up now.` : "You'll be up soon.");
-    }
-  }
-}
-
-function BidPanel({ round, entry, calendar, busy, act }: {
-  round: Round; entry: QueueEntry; calendar: CalendarDay[]; busy: boolean; act: Act;
+function BidPanel({ round, viewer, calendar, busy, act }: {
+  round: Round; viewer: Viewer; calendar: CalendarDay[]; busy: boolean; act: Act;
 }) {
   const { showMessage } = useFlash();
-  const allotment = entry.staff.allotment_days;
+  const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
+  const allotment = viewer.allotment_days;
   // A new turn (or a newly returned bid) resets the picks; polling does not.
-  const turnKey = `${round.id}:${entry.state}:${entry.bid?.id ?? "none"}`;
+  const turnKey = `${round.id}:${viewer.prefill_dates.join(",")}`;
   const [selection, setSelection] = useState<{ key: string; dates: ReadonlySet<IsoDate> }>(() => ({
     key: turnKey,
-    dates: initialPicks(entry, calendar, allotment),
+    dates: new Set(viewer.prefill_dates),
   }));
   if (selection.key !== turnKey) {
-    setSelection({ key: turnKey, dates: initialPicks(entry, calendar, allotment) });
+    setSelection({ key: turnKey, dates: new Set(viewer.prefill_dates) });
   }
   const picks = selection.dates;
 
@@ -269,175 +213,156 @@ function BidPanel({ round, entry, calendar, busy, act }: {
   const submit = () => {
     const dates = [...picks].sort();
     if (!dates.length) return;
-    if (!window.confirm(`Submit ${plural(dates.length, "day")} for approval?`)) return;
-    void act(() => api.submitBid(round.id, dates), "Bid submitted. Your manager has been asked to approve it.");
+    setConfirming({
+      title: `Submit ${plural(dates.length, "day")} for approval?`,
+      message: "Your manager will review them. You can't change them after this unless the bid is returned to you.",
+      confirmLabel: "Submit",
+      run: () => void act(() => api.submitBid(round.id, dates), "Bid submitted. Your manager has been asked to approve it."),
+    });
   };
 
   const n = picks.size;
   return (
-    <section className="card bid-panel">
-      <div className="sticky-bar">
-        <div className="sticky-main">
-          <span className={`counter${n >= allotment ? " is-full" : ""}`}>{n} of {allotment} days used</span>
-          <p className="muted small picked">
-            {n ? formatDateRanges([...picks]).join(", ") : "Tap days on the calendar to pick them."}
-          </p>
-        </div>
-        <div className="row">
-          <button type="button" className="btn btn-small" disabled={!n}
-            onClick={() => setSelection((prev) => ({ ...prev, dates: new Set() }))}>Clear</button>
-          <button type="button" className="btn btn-primary" disabled={busy || n === 0} onClick={submit}>Submit bid</button>
-        </div>
-      </div>
-      <Calendar
-        year={round.year}
-        days={calendar}
-        maxOffPerDay={round.max_off_per_day}
-        selected={picks}
-        onToggle={toggle}
-      />
-    </section>
-  );
-}
-
-// Returned bid: start from the previous picks, minus days that have since filled up.
-function initialPicks(entry: QueueEntry, calendar: CalendarDay[], allotment: number): Set<IsoDate> {
-  const picks = new Set<IsoDate>();
-  if (entry.state === "returned" && entry.bid) {
-    const full = new Set(calendar.filter((d) => d.full).map((d) => d.date));
-    for (const d of entry.bid.dates) if (!full.has(d) && picks.size < allotment) picks.add(d);
-  }
-  return picks;
-}
-
-// ---------- manager ----------
-
-function ManagerPanel({ round, queue, calendar, pending, busy, act }: {
-  round: Round; queue: QueueEntry[]; calendar: CalendarDay[]; pending: QueueEntry | null; busy: boolean; act: Act;
-}) {
-  const { showMessage } = useFlash();
-  const [note, setNote] = useState("");
-  const noteRef = useRef<HTMLTextAreaElement>(null);
-  const current = queue.find((e) => e.staff.id === round.current_staff_id);
-
-  let body;
-  if (round.status === "draft") {
-    body = (
-      <>
-        <p className="muted">
-          {plural(queue.length, "person", "people")} in the queue. Opening the round puts the most senior person up first.
-        </p>
-        <button type="button" className="btn btn-primary" disabled={busy || queue.length === 0}
-          onClick={() => { if (window.confirm("Open this round for bidding?")) void act(() => api.openRound(round.id), "Round opened."); }}>
-          Open round
-        </button>
-      </>
-    );
-  } else if (round.status === "closed") {
-    body = <p className="muted">This round is closed.</p>;
-  } else if (pending?.bid) {
-    const bid = pending.bid;
-    const name = pending.staff.name;
-    const doReturn = () => {
-      const text = note.trim();
-      if (!text) {
-        showMessage("Add a note so they know what to change.", "info");
-        noteRef.current?.focus();
-        return;
-      }
-      void act(async () => {
-        const r = await api.returnBid(bid.id, text);
-        setNote("");
-        return r;
-      }, `Returned to ${name}.`);
-    };
-    body = (
-      <>
-        <div className="pending-head">
-          <h3>{name} asked for {plural(bid.dates.length, "day")}</h3>
-          {bid.submitted_at && <span className="muted small">Submitted {formatTimestamp(bid.submitted_at)}</span>}
-        </div>
-        <DateList dates={bid.dates} />
-        <div className="row">
-          <button type="button" className="btn btn-primary" disabled={busy}
-            onClick={() => void act(() => api.approveBid(bid.id), `Approved ${name}'s days.`)}>
-            Approve
-          </button>
-        </div>
-        <div className="return-box">
-          <textarea ref={noteRef} rows={2} placeholder="Reason (shown to them)" aria-label="Return note"
-            value={note} onChange={(e) => setNote(e.target.value)} />
-          <button type="button" className="btn btn-danger" disabled={busy} onClick={doReturn}>Return with note</button>
-        </div>
+    <>
+      <section className="group">
+        <h3>Pick your days</h3>
         <Calendar
           year={round.year}
           days={calendar}
           maxOffPerDay={round.max_off_per_day}
-          highlight={new Set(bid.dates)}
-          highlightLabel="Requested"
+          selected={picks}
+          onToggle={toggle}
         />
-      </>
-    );
-  } else if (current && (current.state === "current" || current.state === "returned")) {
-    body = (
-      <>
-        <p>
-          <strong>{current.staff.name}</strong>
-          {current.state === "returned" ? " is revising a returned bid." : " is up and hasn't submitted yet."}
-        </p>
-        <button type="button" className="btn" disabled={busy}
-          onClick={() => {
-            if (window.confirm(`Skip ${current.staff.name}? The next person will be up.`)) {
-              void act(() => api.skipCurrent(round.id), `Skipped ${current.staff.name}.`);
-            }
-          }}>
-          Skip {current.staff.name}
-        </button>
-      </>
-    );
-  } else {
-    const left = queue.filter((e) => UNFINISHED.has(e.state)).length;
-    body = <p className="muted">{left ? "Nothing waiting on you right now." : "Everyone has had their turn."}</p>;
-  }
+      </section>
+      {/* Pinned to the bottom while bidding, so Submit is always reachable. */}
+      <div className="submit-bar">
+        <div className="submit-bar-inner">
+          <span className={`counter${n >= allotment ? " is-full" : ""}`}>{n} of {allotment} days</span>
+          <button type="button" className="btn" disabled={!n || busy}
+            onClick={() => setSelection((prev) => ({ ...prev, dates: new Set() }))}>Clear</button>
+          <button type="button" className="btn btn-primary" disabled={busy || n === 0} onClick={submit}>Submit</button>
+        </div>
+      </div>
+      <Confirm request={confirming} onClose={() => setConfirming(null)} />
+    </>
+  );
+}
+
+// ---------- manager ----------
+
+function ManagerPanel({ round, info, calendar, busy, act }: {
+  round: Round; info: ManagerInfo; calendar: CalendarDay[]; busy: boolean; act: Act;
+}) {
+  const [returning, setReturning] = useState<Review | null>(null);
+  const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
+  const { review, skip_staff_name: skipName } = info;
 
   return (
-    <section className="card manager-panel">
-      <h2>Manager</h2>
-      {body}
+    <section className="group">
+      <h3>Manager</h3>
+      {info.message && <p className="muted">{info.message}</p>}
+
+      {info.can_open && (
+        <button type="button" className="btn btn-primary" disabled={busy}
+          onClick={() => setConfirming({
+            title: "Open this round for bidding?",
+            message: "The most senior person will be up first. An open round can't be moved back to draft.",
+            confirmLabel: "Open round",
+            run: () => void act(() => api.openRound(round.id), "Round opened."),
+          })}>
+          Open round
+        </button>
+      )}
+
+      {review && (
+        <>
+          <p className="review-title">{review.title}</p>
+          <DateList ranges={review.date_ranges} />
+          <div className="row">
+            <button type="button" className="btn btn-success" disabled={busy}
+              onClick={() => void act(() => api.approveBid(review.bid_id), `Approved ${review.staff_name}'s days.`)}>
+              Approve
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setReturning(review)}>Return…</button>
+          </div>
+          <Calendar
+            year={round.year}
+            days={calendar}
+            maxOffPerDay={round.max_off_per_day}
+            highlight={new Set(review.dates)}
+            highlightLabel="Requested"
+          />
+        </>
+      )}
+
+      {skipName && (
+        <button type="button" className="btn btn-danger" disabled={busy}
+          onClick={() => setConfirming({
+            title: `Skip ${skipName}?`,
+            message: "The next person in seniority order will be up. They can't bid later in this round.",
+            confirmLabel: "Skip",
+            destructive: true,
+            run: () => void act(() => api.skipCurrent(round.id), `Skipped ${skipName}.`),
+          })}>
+          Skip {skipName}
+        </button>
+      )}
+
+      <Confirm request={confirming} onClose={() => setConfirming(null)} />
+      <ReturnSheet review={returning} busy={busy} onClose={() => setReturning(null)}
+        onReturn={(r, note) => act(async () => {
+          const d = await api.returnBid(r.bid_id, note);
+          setReturning(null);
+          return d;
+        }, `Returned to ${r.staff_name}.`)} />
     </section>
+  );
+}
+
+function ReturnSheet({ review, busy, onClose, onReturn }: {
+  review: Review | null; busy: boolean; onClose: () => void; onReturn: (r: Review, note: string) => Promise<void>;
+}) {
+  const [note, setNote] = useState("");
+  const text = note.trim();
+  return (
+    <Sheet title="Return bid" open={!!review} onClose={() => { setNote(""); onClose(); }}
+      confirmLabel="Return" confirmDisabled={busy || !text}
+      onConfirm={async () => { if (review && text) { await onReturn(review, text); setNote(""); } }}>
+      {review && (
+        <>
+          <h2 className="section-head">Return {review.staff_name}'s bid</h2>
+          <div className="list list-padded"><DateList ranges={review.date_ranges} /></div>
+          <h2 className="section-head">Note</h2>
+          <div className="list">
+            <textarea rows={3} autoFocus placeholder="e.g. Christmas week is already full" aria-label="Note"
+              value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+        </>
+      )}
+    </Sheet>
   );
 }
 
 // ---------- queue ----------
 
-function QueueCard({ queue, me }: { queue: QueueEntry[]; me: Staff }) {
-  const isManager = me.role === "manager";
+function QueueSection({ queue }: { queue: QueueEntry[] }) {
   return (
-    <section className="card">
+    <section className="queue">
       <h2>Queue</h2>
       {queue.length === 0 ? (
-        <p className="muted">Nobody in the queue yet.</p>
+        <p className="muted">No one in the queue.</p>
       ) : (
-        <ol className="plain-list queue">
-          {queue.map((e) => {
-            const you = e.staff.id === me.id;
-            let detail: string | null = null;
-            if (e.bid && (e.state === "approved" || e.state === "pending_approval")) {
-              detail = isManager || you ? formatDateRanges(e.bid.dates).join(", ") : plural(e.bid.dates.length, "day");
-            } else if (e.state === "returned" && e.bid?.note && (isManager || you)) {
-              detail = `Note: ${e.bid.note}`;
-            }
-            return (
-              <li key={e.staff.id} className={`list-row state-${e.state}${you ? " is-you" : ""}`}>
-                <span className="rank">{e.staff.seniority_rank}</span>
-                <div className="list-main">
-                  <strong>{e.staff.name}{you && <span className="you"> (you)</span>}</strong>
-                  <span className="muted small">{detail ?? `${plural(e.staff.allotment_days, "day")} allotted`}</span>
-                </div>
-                <span className={`pill pill-state-${e.state}`}>{STATE_LABEL[e.state] ?? e.state}</span>
-              </li>
-            );
-          })}
+        <ol className="plain-list">
+          {queue.map((e, i) => (
+            <li key={e.staff.id} className={`queue-row${e.is_you ? " is-you" : ""}`}>
+              <span className="rank">{i + 1}.</span>
+              <div className="item-main">
+                <span className="queue-name">{e.staff.name}{e.is_you && " (you)"}</span>
+                <span className="muted small">{e.detail}</span>
+              </div>
+              <span className={`pill pill-state-${e.state}`}>{e.state_label}</span>
+            </li>
+          ))}
         </ol>
       )}
     </section>

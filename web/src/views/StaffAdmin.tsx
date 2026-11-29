@@ -1,8 +1,10 @@
-// Manager: staff list in seniority order + add-staff form.
+// Manager: staff list in seniority order, with an Add staff sheet.
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { Field } from "../components/Field";
+import { Sheet } from "../components/Sheet";
+import { BackButton, IconButton, Toolbar } from "../components/Toolbar";
 import { useFlash } from "../flash";
 import type { Role, Staff } from "../types";
 
@@ -10,6 +12,7 @@ export function StaffAdmin() {
   const { showMessage, showError } = useFlash();
   const [staff, setStaff] = useState<Staff[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -32,8 +35,7 @@ export function StaffAdmin() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const add = async () => {
     setBusy(true);
     try {
       const created = await api.createStaff({
@@ -48,6 +50,7 @@ export function StaffAdmin() {
       setEmail("");
       setRole("staff");
       setRank("");
+      setAdding(false);
       await load();
     } catch (err) {
       showError(err);
@@ -58,57 +61,53 @@ export function StaffAdmin() {
 
   return (
     <>
-      <div className="page-head"><h1>Staff</h1></div>
-      <div className="card">
+      <Toolbar left={<BackButton />} right={<IconButton icon="plus" label="Add staff" onClick={() => setAdding(true)} />} />
+      <h1 className="large-title">Staff</h1>
+
+      <h2 className="section-head">By seniority</h2>
+      <div className="list">
         {error ? (
-          <p className="error-text">{error}</p>
+          <p className="list-padded error-text">{error}</p>
         ) : staff == null ? (
-          <p className="muted">Loading staff…</p>
+          <p className="list-padded muted">Loading staff…</p>
         ) : staff.length === 0 ? (
-          <p className="muted">No staff yet.</p>
+          <p className="list-padded muted">No staff yet.</p>
         ) : (
-          <ol className="plain-list">
-            {staff.map((s) => (
-              <li key={s.id} className="list-row">
-                <span className="rank">{s.seniority_rank}</span>
-                <div className="list-main">
-                  <strong>
-                    {s.name}
-                    {s.role === "manager" && <span className="pill pill-role">manager</span>}
-                  </strong>
-                  <span className="muted small">{s.email}</span>
-                </div>
-                <span className="list-side">{s.allotment_days} days</span>
-              </li>
-            ))}
-          </ol>
+          staff.map((s) => (
+            <div key={s.id} className="list-item">
+              <span className="rank">{s.role === "manager" ? "" : `${s.seniority_rank}.`}</span>
+              <span className="item-main">
+                <span>{s.name}</span>
+                <span className="muted small">{s.email}</span>
+              </span>
+              <span className="item-side">{s.role === "manager" ? "Manager" : `${s.allotment_days} days`}</span>
+            </div>
+          ))
         )}
       </div>
 
-      <form className="card form" onSubmit={submit}>
-        <h2>Add staff</h2>
-        <Field label="Name">
-          <input required autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Email">
-          <input type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
-        </Field>
-        <div className="form-row">
+      <Sheet title="Add staff" open={adding} onClose={() => setAdding(false)} confirmLabel="Add" onConfirm={add} confirmDisabled={busy}>
+        <div className="list form-list">
+          <Field label="Name">
+            <input required autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="Email">
+            <input type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
           <Field label="Seniority rank" hint="1 = most senior">
             <input type="number" required min={1} inputMode="numeric" value={rank} onChange={(e) => setRank(e.target.value)} />
           </Field>
           <Field label="Vacation days">
             <input type="number" required min={0} inputMode="numeric" value={allotment} onChange={(e) => setAllotment(e.target.value)} />
           </Field>
+          <Field label="Role">
+            <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
+              <option value="staff">Staff</option>
+              <option value="manager">Manager</option>
+            </select>
+          </Field>
         </div>
-        <Field label="Role">
-          <select value={role} onChange={(e) => setRole(e.target.value as Role)}>
-            <option value="staff">Staff</option>
-            <option value="manager">Manager</option>
-          </select>
-        </Field>
-        <button type="submit" className="btn btn-primary" disabled={busy}>Add staff member</button>
-      </form>
+      </Sheet>
     </>
   );
 }

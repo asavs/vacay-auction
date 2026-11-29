@@ -12,14 +12,19 @@ struct ErrorText: View {
 }
 
 struct BannerView: View {
-    let banner: StatusBanner
+    let banner: Banner
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title2)
-            Text(banner.text)
-                .font(.headline)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(banner.title)
+                    .font(.headline)
+                if let body = banner.body {
+                    Text(body).font(.subheadline)
+                }
+            }
             Spacer(minLength: 0)
         }
         .padding()
@@ -29,33 +34,34 @@ struct BannerView: View {
 
     private var color: Color {
         switch banner.tone {
-        case .action: .accentColor
-        case .success: .green
-        case .warning: .orange
-        case .info: .secondary
+        case "action": .accentColor
+        case "success": .green
+        case "warning": .orange
+        default: .secondary
         }
     }
 
     private var icon: String {
-        switch banner {
-        case .youreUp: "hand.point.right.fill"
-        case .waitingOnManager: "hourglass"
-        case .peopleAhead: "person.3.fill"
-        case .returned: "arrow.uturn.backward.circle.fill"
-        case .approved: "checkmark.seal.fill"
-        case .skipped: "forward.fill"
-        case .notOpenYet: "lock.fill"
-        case .closed: "flag.checkered"
-        case .notInQueue: "person.fill.questionmark"
+        switch banner.kind {
+        case "up": "hand.point.right.fill"
+        case "pending": "hourglass"
+        case "waiting": "person.3.fill"
+        case "returned": "arrow.uturn.backward.circle.fill"
+        case "approved": "checkmark.seal.fill"
+        case "skipped": "forward.fill"
+        case "draft": "lock.fill"
+        case "closed": "flag.checkered"
+        default: "info.circle.fill"
         }
     }
 }
 
 struct QueueStateBadge: View {
     let state: QueueState
+    let label: String
 
     var body: some View {
-        Text(state.label)
+        Text(label)
             .font(.caption.bold())
             .padding(.horizontal, 8).padding(.vertical, 3)
             .foregroundStyle(color)
@@ -77,7 +83,6 @@ struct QueueStateBadge: View {
 struct QueueRow: View {
     let position: Int
     let entry: QueueEntry
-    let isMe: Bool
 
     var body: some View {
         HStack(alignment: .top) {
@@ -86,17 +91,14 @@ struct QueueRow: View {
                 .foregroundStyle(.secondary)
                 .frame(minWidth: 24, alignment: .trailing)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.staff.name + (isMe ? " (you)" : ""))
-                    .fontWeight(isMe ? .bold : .regular)
-                if let bid = entry.bid, !bid.dates.isEmpty,
-                   entry.state == .approved || entry.state == .pendingApproval {
-                    Text(DateText.summary(bid.dates))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Text(entry.staff.name + (entry.isYou ? " (you)" : ""))
+                    .fontWeight(entry.isYou ? .bold : .regular)
+                Text(entry.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
-            QueueStateBadge(state: entry.state)
+            QueueStateBadge(state: entry.state, label: entry.stateLabel)
         }
     }
 }
@@ -107,11 +109,5 @@ enum DateText {
 
     static func short(_ day: DayDate) -> String {
         "\(shortMonths[day.month - 1]) \(day.day)"
-    }
-
-    static func summary(_ days: [DayDate]) -> String {
-        let sorted = days.sorted()
-        let shown = sorted.prefix(6).map(short).joined(separator: ", ")
-        return sorted.count > 6 ? "\(shown) +\(sorted.count - 6) more" : shown
     }
 }

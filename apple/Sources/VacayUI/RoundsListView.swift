@@ -33,7 +33,7 @@ struct RoundsListView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(round.status.rawValue.capitalized)
+                            Text(round.statusLabel)
                                 .font(.caption.bold())
                                 .foregroundStyle(round.status == .open ? Color.accentColor : .secondary)
                         }

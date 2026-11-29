@@ -15,6 +15,7 @@ use serde_json::json;
 use crate::bidding::{self, Error};
 use crate::feed;
 use crate::models::*;
+use crate::view;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -193,11 +194,11 @@ async fn create_round(
 
 async fn get_round(
     State(st): State<AppState>,
-    _caller: Caller,
+    caller: Caller,
     id: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<RoundDetail>> {
     let Path(id) = id?;
-    st.with_db(|c| bidding::round_detail(c, id)).map(Json)
+    st.with_db(|c| bidding::round_detail(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn open_round(
@@ -207,7 +208,7 @@ async fn open_round(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::open_round(c, id)).map(Json)
+    st.with_db(|c| bidding::open_round(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn submit_bid(
@@ -229,7 +230,7 @@ async fn skip(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::skip_current(c, id)).map(Json)
+    st.with_db(|c| bidding::skip_current(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn approve_bid(
@@ -239,7 +240,7 @@ async fn approve_bid(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::approve_bid(c, id)).map(Json)
+    st.with_db(|c| bidding::approve_bid(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn return_bid(
@@ -257,5 +258,5 @@ async fn return_bid(
         serde_json::from_slice(&body)
             .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, format!("invalid JSON body: {e}")))?
     };
-    st.with_db(|c| bidding::return_bid(c, id, req.note)).map(Json)
+    st.with_db(|c| bidding::return_bid(c, id, req.note)).map(|d| Json(view::decorate(d, &caller.0)))
 }

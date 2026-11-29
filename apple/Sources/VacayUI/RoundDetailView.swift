@@ -4,8 +4,10 @@ import VacayKit
 struct RoundDetailView: View {
     let title: String
     @State private var model: RoundDetailViewModel
-    @State private var returningBid: Bid?
+    @State private var returning: Review?
     @State private var confirmingSkip = false
+    @State private var confirmingSubmit = false
+    @State private var confirmingOpen = false
 
     init(roundId: Int, title: String, me: Staff, client: APIClient) {
         self.title = title
@@ -21,8 +23,8 @@ struct RoundDetailView: View {
                 if let banner = model.banner {
                     BannerView(banner: banner)
                 }
-                if model.isManager, model.round != nil {
-                    managerPanel
+                if let manager = model.manager {
+                    managerPanel(manager)
                 }
                 if model.canBid, let round = model.round {
                     bidPanel(year: round.year)
@@ -46,67 +48,74 @@ struct RoundDetailView: View {
                 .disabled(model.isLoading)
             }
         }
-        .sheet(item: $returningBid) { bid in
-            ReturnBidSheet(bid: bid, staffName: model.pendingEntry?.staff.name ?? "") { note in
-                await model.returnBid(bid, note: note)
+        .safeAreaInset(edge: .bottom) {
+            if model.canBid { submitBar }
+        }
+        .sheet(item: $returning) { review in
+            ReturnBidSheet(review: review) { note in
+                await model.returnBid(bidId: review.bidId, note: note)
                 return model.errorMessage == nil
             }
         }
-        .confirmationDialog("Skip \(model.currentEntry?.staff.name ?? "current person")?",
+        .confirmationDialog("Skip \(model.manager?.skipStaffName ?? "current person")?",
                             isPresented: $confirmingSkip, titleVisibility: .visible) {
             Button("Skip", role: .destructive) { Task { await model.skipCurrent() } }
         } message: {
-            Text("The next person in seniority order will be up.")
+            Text("The next person in seniority order will be up. They can't bid later in this round.")
+        }
+        .confirmationDialog("Submit \(model.selection.count) day\(model.selection.count == 1 ? "" : "s") for approval?",
+                            isPresented: $confirmingSubmit, titleVisibility: .visible) {
+            Button("Submit") { Task { await model.submit() } }
+        } message: {
+            Text("Your manager will review them. You can't change them after this unless the bid is returned to you.")
+        }
+        .confirmationDialog("Open this round for bidding?", isPresented: $confirmingOpen, titleVisibility: .visible) {
+            Button("Open round") { Task { await model.openRound() } }
+        } message: {
+            Text("The most senior person will be up first. An open round can't be moved back to draft.")
         }
     }
 
     // MARK: Manager
 
-    @ViewBuilder private var managerPanel: some View {
+    private func managerPanel(_ manager: ManagerPanel) -> some View {
         GroupBox("Manager") {
             VStack(alignment: .leading, spacing: 12) {
-                if model.canOpen {
-                    Text("This round is a draft. Opening it puts the most senior person up.")
-                        .font(.callout).foregroundStyle(.secondary)
+                if let message = manager.message {
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                }
+                if manager.canOpen {
                     Button {
-                        Task { await model.openRound() }
+                        confirmingOpen = true
                     } label: { Label("Open round", systemImage: "play.fill") }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.isWorking)
                 }
-
-                if let pending = model.pendingEntry, let bid = pending.bid {
+                if let review = manager.review {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("\(pending.staff.name) requested \(bid.dates.count) day\(bid.dates.count == 1 ? "" : "s")")
-                            .font(.headline)
-                        Text(DateText.summary(bid.dates))
-                            .font(.callout)
-                        if let submitted = bid.submittedAt {
-                            Text("Submitted \(submitted)").font(.caption).foregroundStyle(.secondary)
+                        Text(review.title).font(.headline)
+                        ForEach(review.dateRanges, id: \.self) { range in
+                            Text(range).font(.callout)
                         }
                     }
                     HStack {
                         Button {
-                            Task { await model.approve(bid) }
+                            Task { await model.approve(bidId: review.bidId) }
                         } label: { Label("Approve", systemImage: "checkmark") }
                         .buttonStyle(.borderedProminent)
                         .tint(.green)
                         Button {
-                            returningBid = bid
+                            returning = review
                         } label: { Label("Return…", systemImage: "arrow.uturn.backward") }
                         .buttonStyle(.bordered)
                     }
                     .disabled(model.isWorking)
-                } else if model.round?.status == .open {
-                    Text(model.currentEntry.map { "Waiting on \($0.staff.name) to bid." } ?? "No one is up.")
-                        .font(.callout).foregroundStyle(.secondary)
                 }
-
-                if model.canSkip {
+                if let name = manager.skipStaffName {
                     Button(role: .destructive) {
                         confirmingSkip = true
                     } label: {
-                        Label("Skip \(model.currentEntry?.staff.name ?? "current person")", systemImage: "forward.fill")
+                        Label("Skip \(name)", systemImage: "forward.fill")
                     }
                     .buttonStyle(.bordered)
                     .disabled(model.isWorking)
@@ -121,31 +130,34 @@ struct RoundDetailView: View {
     private func bidPanel(year: Int) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Pick your days")
-                        .font(.headline)
-                    Spacer()
-                    Text(model.counterText)
-                        .monospacedDigit()
-                        .font(.headline)
-                        .foregroundStyle(model.selection.count == model.allotment ? Color.green : .primary)
-                }
+                Text("Pick your days").font(.headline)
                 CalendarLegend()
                 YearCalendarView(year: year, model: model)
-                HStack {
-                    Button("Clear") { model.clearSelection() }
-                        .disabled(model.selection.isEmpty || model.isWorking)
-                    Spacer()
-                    Button {
-                        Task { await model.submit() }
-                    } label: {
-                        if model.isWorking { ProgressView().controlSize(.small) } else { Text("Submit") }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.canSubmit)
-                }
             }
         }
+    }
+
+    /// Pinned to the bottom while bidding, so Submit is always reachable.
+    private var submitBar: some View {
+        HStack {
+            Text(model.counterText)
+                .monospacedDigit()
+                .font(.headline)
+                .foregroundStyle(model.selection.count == model.allotment ? Color.green : .primary)
+            Spacer()
+            Button("Clear") { model.clearSelection() }
+                .buttonStyle(.bordered)
+                .disabled(model.selection.isEmpty || model.isWorking)
+            Button {
+                confirmingSubmit = true
+            } label: {
+                if model.isWorking { ProgressView().controlSize(.small) } else { Text("Submit") }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!model.canSubmit)
+        }
+        .padding()
+        .background(.bar)
     }
 
     // MARK: Queue
@@ -158,7 +170,7 @@ struct RoundDetailView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(model.queue.enumerated()), id: \.element.id) { index, entry in
-                QueueRow(position: index + 1, entry: entry, isMe: entry.staff.id == model.me.id)
+                QueueRow(position: index + 1, entry: entry)
                     .padding(.vertical, 4)
                 Divider()
             }
@@ -167,8 +179,7 @@ struct RoundDetailView: View {
 }
 
 struct ReturnBidSheet: View {
-    let bid: Bid
-    let staffName: String
+    let review: Review
     /// Returns true on success so the sheet can close.
     let onReturn: (String) async -> Bool
     @Environment(\.dismiss) private var dismiss
@@ -179,9 +190,9 @@ struct ReturnBidSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(DateText.summary(bid.dates))
+                    ForEach(review.dateRanges, id: \.self) { Text($0) }
                 } header: {
-                    Text("Return \(staffName.isEmpty ? "this" : staffName + "'s") bid")
+                    Text("Return \(review.staffName)'s bid")
                 }
                 Section("Note") {
                     TextField("e.g. Christmas week is already full", text: $note, axis: .vertical)
