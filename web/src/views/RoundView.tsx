@@ -272,6 +272,7 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
   const { review, skip_staff_name: skipName } = info;
 
   return (
+    <>
     <section className="group">
       <h3>Manager</h3>
       {info.message && <p className="muted">{info.message}</p>}
@@ -299,13 +300,17 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setReturning(review)}>Return…</button>
           </div>
-          <Calendar
-            year={round.year}
-            days={calendar}
-            maxOffPerDay={round.max_off_per_day}
-            highlight={new Set(review.dates)}
-            highlightLabel="Requested"
-          />
+          {/* Folded away by default so the queue stays in reach; twelve months is a long scroll. */}
+          <details>
+            <summary><strong>Show on the calendar</strong><span className="muted small"> · with who else is off</span></summary>
+            <Calendar
+              year={round.year}
+              days={calendar}
+              maxOffPerDay={round.max_off_per_day}
+              highlight={new Set(review.dates)}
+              highlightLabel="Requested"
+            />
+          </details>
         </>
       )}
 
@@ -322,6 +327,7 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
         </button>
       )}
 
+    </section>
       <Confirm request={confirming} onClose={() => setConfirming(null)} />
       <ReturnSheet review={returning} busy={busy} onClose={() => setReturning(null)}
         onReturn={(r, note) => act(async () => {
@@ -329,7 +335,7 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
           setReturning(null);
           return d;
         }, `Returned to ${r.staff_name}.`)} />
-    </section>
+    </>
   );
 }
 

@@ -218,7 +218,9 @@ a.list-item:active, button.list-item:active { background: var(--fill); }
 .group > :last-child { margin-bottom: 0; }
 .group > .btn, .group > .row { margin-top: 4px; }
 .group > .row + .calendar { margin-top: 16px; }
-details.group > summary { cursor: pointer; }
+details.group > summary, .group details > summary { cursor: pointer; }
+.group details { margin-top: 14px; }
+.group details[open] > summary { margin-bottom: 12px; }
 details.group[open] > summary { margin-bottom: 12px; }
 .review-title { font-weight: 600; margin-bottom: 6px; }
 .date-list { list-style: none; margin: 0 0 12px; padding: 0; font-size: 0.95rem; }
@@ -317,6 +319,8 @@ details.group[open] > summary { margin-bottom: 12px; }
 }
 .counter { flex: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
 .counter.is-full { color: var(--success-ink); }
+/* Messages sit at the bottom, clear of the title, and above the submit bar when it is showing. */
+body:has(.submit-bar) .flash-region { bottom: calc(84px + env(safe-area-inset-bottom)); }
 .page:has(.submit-bar) { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 
 /* ---------- sheets ---------- */
@@ -426,7 +430,7 @@ input, select, textarea {
   width: 100%;
 }
 .field input, .field select { text-align: right; flex: 1; min-width: 0; }
-.field select { direction: rtl; }
+.field select { appearance: none; -webkit-appearance: none; text-align-last: right; color: var(--accent-ink); cursor: pointer; }
 textarea { display: block; padding: 14px 20px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: none; }
 ::placeholder { color: var(--faint); }
@@ -437,7 +441,7 @@ input:focus, select:focus, textarea:focus { outline: none; }
   position: fixed;
   left: 0;
   right: 0;
-  top: calc(64px + env(safe-area-inset-top));
+  bottom: calc(20px + env(safe-area-inset-bottom));
   z-index: 50;
   display: flex;
   justify-content: center;

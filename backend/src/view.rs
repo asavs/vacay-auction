@@ -95,12 +95,12 @@ fn banner_for(detail: &RoundDetail, index: usize) -> Banner {
         ),
         "returned" => {
             let note = entry.bid.as_ref().and_then(|b| b.note.clone()).filter(|n| !n.is_empty());
-            banner(
-                "returned",
-                "warning",
-                note.map(|n| format!("Returned: {n}")).unwrap_or_else(|| "Returned by manager".into()),
-                Some("Adjust your days and submit again.".into()),
-            )
+            // The title stays short; a long note reads better underneath it.
+            let body = match note {
+                Some(n) => format!("\u{201c}{n}\u{201d} Adjust your days and submit again."),
+                None => "Adjust your days and submit again.".into(),
+            };
+            banner("returned", "warning", "Returned by your manager", Some(body))
         }
         "pending_approval" => {
             banner("pending", "info", "Waiting on manager", Some(format!("You asked for {}.", plural(days, "day"))))
@@ -330,7 +330,9 @@ mod tests {
         bidding::return_bid(&conn, bid.id, Some("July 5 is taken".into())).unwrap();
         let own = view(people[0]);
         let v = own.viewer.unwrap();
-        assert_eq!(v.banner.unwrap().title, "Returned: July 5 is taken");
+        let b = v.banner.unwrap();
+        assert_eq!(b.title, "Returned by your manager");
+        assert_eq!(b.body.unwrap(), "\u{201c}July 5 is taken\u{201d} Adjust your days and submit again.");
         assert_eq!(v.prefill_dates, dates(&["2027-07-05", "2027-07-06"]));
         assert!(view(people[1]).queue[0].bid.as_ref().unwrap().note.is_none());
 
