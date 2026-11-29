@@ -7,6 +7,7 @@ struct RoundDetailView: View {
     @State private var returning: Review?
     @State private var confirmingSkip = false
     @State private var confirmingOpen = false
+    @State private var editingSettings = false
 
     init(roundId: Int, title: String, me: Staff, client: APIClient) {
         self.title = title
@@ -40,6 +41,17 @@ struct RoundDetailView: View {
                     }
                 }
                 queueSection
+                if let round = model.round, !round.rules.isEmpty {
+                    rulesPanel(round.rules)
+                }
+                // Not while picking days: the picker already shows the same calendar.
+                if let detail = model.detail, !model.canBid, detail.round.status != .draft {
+                    GroupBox {
+                        ReadOnlyCalendar(title: "Unit calendar", year: detail.round.year,
+                                         days: model.calendarIndex,
+                                         marked: Set(detail.viewer.approvedDates), markLabel: "Your days")
+                    }
+                }
             }
             .padding()
             .frame(maxWidth: 900)
@@ -67,11 +79,18 @@ struct RoundDetailView: View {
                 return model.errorMessage == nil
             }
         }
+        .sheet(isPresented: $editingSettings) {
+            if let round = model.round {
+                RoundSettingsSheet(title: "Edit settings", saveLabel: "Save", form: RoundSettingsForm(round: round)) { form in
+                    try await model.updateSettings(form.update)
+                }
+            }
+        }
         .confirmationDialog("Skip \(model.manager?.skipStaffName ?? "current person")?",
                             isPresented: $confirmingSkip, titleVisibility: .visible) {
             Button("Skip", role: .destructive) { Task { await model.skipCurrent() } }
         } message: {
-            Text("The next person in seniority order will be up. They can't bid later in this round.")
+            Text("The next person in seniority order will be up. They can still bid later on the days that are left.")
         }
         .confirmationDialog("Open this round for bidding?", isPresented: $confirmingOpen, titleVisibility: .visible) {
             Button("Open round") { Task { await model.openRound() } }
@@ -88,32 +107,31 @@ struct RoundDetailView: View {
                 if let message = manager.message {
                     Text(message).font(.callout).foregroundStyle(.secondary)
                 }
-                if manager.canOpen {
-                    Button {
-                        confirmingOpen = true
-                    } label: { Label("Open round", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.isWorking)
-                }
-                if let review = manager.review {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(review.title).font(.headline)
-                        ForEach(review.dateRanges, id: \.self) { range in
-                            Text(range).font(.callout)
+                if manager.canOpen || model.round?.status == .draft {
+                    HStack {
+                        if manager.canOpen {
+                            Button {
+                                confirmingOpen = true
+                            } label: { Label("Open round", systemImage: "play.fill") }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        if model.round?.status == .draft {
+                            Button {
+                                editingSettings = true
+                            } label: { Label("Edit settings", systemImage: "slider.horizontal.3") }
+                            .buttonStyle(.bordered)
                         }
                     }
-                    HStack {
-                        Button {
-                            Task { await model.approve(bidId: review.bidId) }
-                        } label: { Label("Approve", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        Button {
-                            returning = review
-                        } label: { Label("Return…", systemImage: "arrow.uturn.backward") }
-                        .buttonStyle(.bordered)
-                    }
                     .disabled(model.isWorking)
+                }
+                ForEach(Array(manager.reviews.enumerated()), id: \.element.id) { index, review in
+                    if index > 0 { Divider() }
+                    reviewView(review)
+                }
+                // One calendar for every waiting bid, so overlaps between them show.
+                if !manager.reviews.isEmpty, let year = model.round?.year {
+                    ReadOnlyCalendar(title: "Show on the calendar", year: year, days: model.calendarIndex,
+                                     marked: Set(manager.reviews.flatMap(\.dates)), markLabel: "Requested")
                 }
                 if let name = manager.skipStaffName {
                     Button(role: .destructive) {
@@ -129,13 +147,53 @@ struct RoundDetailView: View {
         }
     }
 
+    private func reviewView(_ review: Review) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(review.title).font(.headline)
+                ForEach(review.dateRanges, id: \.self) { range in
+                    Text(range).font(.callout)
+                }
+            }
+            HStack {
+                Button {
+                    Task { await model.approve(bidId: review.bidId) }
+                } label: { Label("Approve", systemImage: "checkmark") }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                Button {
+                    returning = review
+                } label: { Label("Return…", systemImage: "arrow.uturn.backward") }
+                .buttonStyle(.bordered)
+            }
+            .disabled(model.isWorking)
+        }
+    }
+
+    // MARK: Rules
+
+    private func rulesPanel(_ rules: [String]) -> some View {
+        GroupBox("Rules") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(rules, id: \.self) { rule in
+                    Label {
+                        Text(rule).font(.callout)
+                    } icon: {
+                        Image(systemName: "circle.fill").font(.system(size: 5)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     // MARK: Bidding
 
     private func bidPanel(year: Int) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Pick your days").font(.headline)
-                CalendarLegend()
+                CalendarLegend(showsBlocked: model.hasBlockedDays)
                 YearCalendarView(year: year, model: model)
             }
         }

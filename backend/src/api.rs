@@ -9,6 +9,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use chrono::Utc;
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -30,6 +31,22 @@ impl AppState {
     fn with_db<T>(&self, f: impl FnOnce(&Connection) -> bidding::Result<T>) -> Result<T, ApiError> {
         let conn = self.db.lock().unwrap_or_else(|p| p.into_inner());
         f(&conn).map_err(ApiError::from)
+    }
+
+    /// Like `with_db`, but first skips anyone whose turn ran out, so a round is
+    /// never served or changed with a stale clock between timer ticks.
+    fn with_fresh_db<T>(&self, f: impl FnOnce(&Connection) -> bidding::Result<T>) -> Result<T, ApiError> {
+        self.with_db(|c| {
+            bidding::expire_turns(c, Utc::now())?;
+            f(c)
+        })
+    }
+
+    /// Skip anyone whose turn ran out. Called on a timer from `main`.
+    pub fn expire_turns(&self) {
+        if let Err(e) = self.with_db(|c| bidding::expire_turns(c, Utc::now())) {
+            eprintln!("turn deadline check failed: {}", e.message);
+        }
     }
 }
 
@@ -127,7 +144,7 @@ pub fn router(state: AppState) -> Router {
         .route("/me", get(me))
         .route("/me/feed", get(my_feed))
         .route("/rounds", get(list_rounds).post(create_round))
-        .route("/rounds/{id}", get(get_round))
+        .route("/rounds/{id}", get(get_round).put(update_round))
         .route("/rounds/{id}/open", post(open_round))
         .route("/rounds/{id}/bids", post(submit_bid))
         .route("/rounds/{id}/skip", post(skip))
@@ -179,7 +196,7 @@ async fn serve_feed(State(st): State<AppState>, Path(file): Path<String>) -> Res
 }
 
 async fn list_rounds(State(st): State<AppState>, _caller: Caller) -> ApiResult<Json<Vec<Round>>> {
-    st.with_db(bidding::list_rounds).map(Json)
+    st.with_fresh_db(bidding::list_rounds).map(Json)
 }
 
 async fn create_round(
@@ -199,7 +216,20 @@ async fn get_round(
     id: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<RoundDetail>> {
     let Path(id) = id?;
-    st.with_db(|c| bidding::round_detail(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+    st.with_fresh_db(|c| bidding::round_detail(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+}
+
+/// Change a draft round's settings (partial: omitted fields stay as they are).
+async fn update_round(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+    body: Result<Json<RoundUpdate>, JsonRejection>,
+) -> ApiResult<Json<Round>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    let Json(body) = body?;
+    st.with_db(|c| bidding::update_round(c, id, body)).map(Json)
 }
 
 async fn open_round(
@@ -220,7 +250,7 @@ async fn submit_bid(
 ) -> ApiResult<(StatusCode, Json<Bid>)> {
     let Path(id) = id?;
     let Json(body) = body?;
-    let bid = st.with_db(|c| bidding::submit_bid(c, id, &caller.0, body.dates))?;
+    let bid = st.with_fresh_db(|c| bidding::submit_bid(c, id, &caller.0, body.dates))?;
     Ok((StatusCode::CREATED, Json(bid)))
 }
 
@@ -231,7 +261,7 @@ async fn skip(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::skip_current(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+    st.with_fresh_db(|c| bidding::skip_current(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn approve_bid(
@@ -241,7 +271,7 @@ async fn approve_bid(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::approve_bid(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+    st.with_fresh_db(|c| bidding::approve_bid(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn withdraw_bid(
@@ -250,7 +280,7 @@ async fn withdraw_bid(
     id: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<RoundDetail>> {
     let Path(id) = id?;
-    st.with_db(|c| bidding::withdraw_bid(c, id, &caller.0)).map(|d| Json(view::decorate(d, &caller.0)))
+    st.with_fresh_db(|c| bidding::withdraw_bid(c, id, &caller.0)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn return_bid(
@@ -268,5 +298,5 @@ async fn return_bid(
         serde_json::from_slice(&body)
             .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, format!("invalid JSON body: {e}")))?
     };
-    st.with_db(|c| bidding::return_bid(c, id, req.note)).map(|d| Json(view::decorate(d, &caller.0)))
+    st.with_fresh_db(|c| bidding::return_bid(c, id, req.note)).map(|d| Json(view::decorate(d, &caller.0)))
 }

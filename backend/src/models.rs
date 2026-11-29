@@ -34,6 +34,31 @@ pub struct Round {
     pub summary: String,
     pub max_off_per_day: i64,
     pub current_staff_id: Option<i64>,
+    /// "manager" (each bid is reviewed) | "auto" (a valid bid is approved on submit).
+    pub approval: String,
+    /// When true, staff see who is off on which days, not just how many.
+    pub show_names: bool,
+    /// Hours each person gets for their turn; None means no time limit.
+    pub turn_hours: Option<i64>,
+    /// Days whose limit differs from `max_off_per_day`, by start date. Ranges never overlap.
+    pub exceptions: Vec<DayLimit>,
+    /// When the current person's clock runs out (UTC). None while no clock is running,
+    /// including while their bid waits on the manager.
+    pub turn_deadline_at: Option<String>,
+    /// The round's rules as short sentences, ready to list as they are.
+    pub rules: Vec<String>,
+}
+
+/// A different daily limit for a run of days. `max_off` 0 means nobody may be off.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DayLimit {
+    /// Inclusive, "YYYY-MM-DD".
+    pub start_date: String,
+    /// Inclusive, "YYYY-MM-DD".
+    pub end_date: String,
+    pub max_off: i64,
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -49,6 +74,8 @@ pub struct Bid {
     pub note: Option<String>,
     pub submitted_at: Option<String>,
     pub decided_at: Option<String>,
+    /// Sent by someone after they were skipped. Late bids never move the queue.
+    pub late: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -68,7 +95,14 @@ pub struct QueueEntry {
 pub struct CalendarDay {
     pub date: String,
     pub count: i64,
+    /// True when no more people can be off: count has reached the limit, or the day is blocked.
     pub full: bool,
+    /// How many people may be off this day.
+    pub limit: i64,
+    /// Nobody may be off this day (limit 0).
+    pub blocked: bool,
+    /// Who is off (approved or awaiting approval), by seniority. Empty unless the viewer may see names.
+    pub names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -108,14 +142,18 @@ pub struct Viewer {
     /// Set while the caller's bid awaits approval; it can still be withdrawn.
     pub pending_bid_id: Option<i64>,
     pub pending_ranges: Vec<String>,
+    /// True when `can_bid` is because you were skipped: the bid is late and won't move the queue.
+    pub late_bid: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ManagerPanel {
     pub message: Option<String>,
     pub can_open: bool,
-    /// The bid waiting for a decision, if any.
+    /// The first bid waiting for a decision, if any (same as `reviews[0]`).
     pub review: Option<Review>,
+    /// Every bid waiting for a decision: the on-turn bid first, then late bids oldest first.
+    pub reviews: Vec<Review>,
     /// Set when the person who is up can be skipped.
     pub skip_staff_name: Option<String>,
 }
@@ -128,6 +166,8 @@ pub struct Review {
     pub dates: Vec<String>,
     pub date_ranges: Vec<String>,
     pub submitted_at: Option<String>,
+    /// Sent after the person was skipped; deciding it does not move the queue.
+    pub late: bool,
 }
 
 // ---- request bodies ----
@@ -146,6 +186,45 @@ pub struct NewRound {
     pub name: String,
     pub year: i32,
     pub max_off_per_day: i64,
+    /// Defaults to "manager".
+    #[serde(default)]
+    pub approval: Option<String>,
+    #[serde(default)]
+    pub show_names: Option<bool>,
+    /// Omitted or null: no time limit.
+    #[serde(default)]
+    pub turn_hours: Option<i64>,
+    #[serde(default)]
+    pub exceptions: Option<Vec<DayLimit>>,
+}
+
+/// Changes to a draft round. Omitted fields stay as they are; `exceptions`
+/// replaces the whole list; `turn_hours: null` turns the time limit off.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RoundUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub max_off_per_day: Option<i64>,
+    #[serde(default)]
+    pub approval: Option<String>,
+    #[serde(default)]
+    pub show_names: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub turn_hours: Option<Option<i64>>,
+    #[serde(default)]
+    pub exceptions: Option<Vec<DayLimit>>,
+}
+
+/// Tells "field sent as null" (Some(None)) apart from "field left out" (None).
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, Deserialize)]

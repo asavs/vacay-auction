@@ -17,6 +17,17 @@ async fn main() {
     let conn = db::open(&db_path).unwrap_or_else(|e| panic!("failed to open database {db_path}: {e}"));
     let state = api::AppState::new(conn);
 
+    // Turn deadlines: skip anyone whose clock ran out. Requests also check
+    // first, so this only matters for rounds nobody is looking at.
+    let ticker = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            every.tick().await;
+            ticker.expire_turns();
+        }
+    });
+
     let app = Router::new()
         .nest("/api", api::router(state.clone()))
         .nest("/feeds", api::feed_router(state))

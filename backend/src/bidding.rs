@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{Datelike, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::*;
@@ -37,8 +37,12 @@ impl std::fmt::Display for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+fn stamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub fn parse_stamp(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s).ok().map(|t| t.with_timezone(&Utc))
 }
 
 // ---------------------------------------------------------------- staff
@@ -93,7 +97,8 @@ pub fn create_staff(conn: &Connection, new: NewStaff) -> Result<Staff> {
 
 // ---------------------------------------------------------------- rounds
 
-const ROUND_COLS: &str = "id, name, year, status, max_off_per_day, current_staff_id";
+const ROUND_COLS: &str =
+    "id, name, year, status, max_off_per_day, current_staff_id, approval, show_names, turn_hours, turn_deadline_at";
 
 fn round_from_row(r: &Row) -> rusqlite::Result<Round> {
     Ok(Round {
@@ -105,42 +110,226 @@ fn round_from_row(r: &Row) -> rusqlite::Result<Round> {
         summary: view::round_summary(r.get(4)?),
         max_off_per_day: r.get(4)?,
         current_staff_id: r.get(5)?,
+        approval: r.get(6)?,
+        show_names: r.get(7)?,
+        turn_hours: r.get(8)?,
+        exceptions: Vec::new(),
+        turn_deadline_at: r.get(9)?,
+        rules: Vec::new(),
     })
+}
+
+/// Add what lives outside the rounds row (exceptions) and word the rules.
+fn finish_round(conn: &Connection, mut round: Round) -> Result<Round> {
+    let mut stmt = conn.prepare(
+        "SELECT start_date, end_date, max_off, label FROM round_limits WHERE round_id = ?1 ORDER BY start_date, id",
+    )?;
+    let rows = stmt.query_map([round.id], |r| {
+        Ok(DayLimit { start_date: r.get(0)?, end_date: r.get(1)?, max_off: r.get(2)?, label: r.get(3)? })
+    })?;
+    round.exceptions = rows.collect::<rusqlite::Result<_>>()?;
+    round.rules = view::round_rules(&round);
+    Ok(round)
 }
 
 pub fn list_rounds(conn: &Connection) -> Result<Vec<Round>> {
     let mut stmt = conn.prepare(&format!("SELECT {ROUND_COLS} FROM rounds ORDER BY year DESC, id DESC"))?;
-    let rows = stmt.query_map([], round_from_row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let rows: Vec<Round> = stmt.query_map([], round_from_row)?.collect::<rusqlite::Result<_>>()?;
+    rows.into_iter().map(|r| finish_round(conn, r)).collect()
 }
 
 pub fn get_round(conn: &Connection, id: i64) -> Result<Round> {
-    conn.query_row(&format!("SELECT {ROUND_COLS} FROM rounds WHERE id = ?1"), [id], round_from_row)
+    let round = conn
+        .query_row(&format!("SELECT {ROUND_COLS} FROM rounds WHERE id = ?1"), [id], round_from_row)
         .optional()?
-        .ok_or_else(|| Error::NotFound(format!("round {id} not found")))
+        .ok_or_else(|| Error::NotFound(format!("round {id} not found")))?;
+    finish_round(conn, round)
+}
+
+/// Everything a manager chooses for a round, checked together.
+struct Settings {
+    name: String,
+    year: i32,
+    max_off_per_day: i64,
+    approval: String,
+    show_names: bool,
+    turn_hours: Option<i64>,
+    exceptions: Vec<DayLimit>,
+}
+
+/// Longest turn we accept: a year. Keeps deadline arithmetic in range.
+const MAX_TURN_HOURS: i64 = 24 * 366;
+
+impl Settings {
+    /// Validate and normalise in place (trimmed text, sorted exceptions).
+    fn check(&mut self) -> Result<()> {
+        self.name = self.name.trim().to_string();
+        if self.name.is_empty() {
+            return Err(Error::BadRequest("name is required".into()));
+        }
+        if !(1900..=9999).contains(&self.year) {
+            return Err(Error::BadRequest("year must be between 1900 and 9999".into()));
+        }
+        if self.max_off_per_day < 1 {
+            return Err(Error::BadRequest("max_off_per_day must be at least 1".into()));
+        }
+        if self.approval != "manager" && self.approval != "auto" {
+            return Err(Error::BadRequest("approval must be \"manager\" or \"auto\"".into()));
+        }
+        if let Some(h) = self.turn_hours {
+            if !(1..=MAX_TURN_HOURS).contains(&h) {
+                return Err(Error::BadRequest(format!(
+                    "turn_hours must be between 1 and {MAX_TURN_HOURS}, or null for no time limit"
+                )));
+            }
+        }
+
+        let mut spans = Vec::with_capacity(self.exceptions.len());
+        for e in &mut self.exceptions {
+            let start = parse_date(&e.start_date)?;
+            let end = parse_date(&e.end_date)?;
+            if start > end {
+                return Err(Error::BadRequest(format!("{start} to {end}: the start date is after the end date")));
+            }
+            if start.year() != self.year || end.year() != self.year {
+                return Err(Error::BadRequest(format!(
+                    "{start} to {end} is outside the round's year ({})",
+                    self.year
+                )));
+            }
+            if e.max_off < 0 {
+                return Err(Error::BadRequest("max_off can't be negative; use 0 to block days".into()));
+            }
+            e.start_date = start.to_string();
+            e.end_date = end.to_string();
+            e.label = e.label.as_ref().map(|l| l.trim().to_string()).filter(|l| !l.is_empty());
+            spans.push((start, end));
+        }
+        // One limit per day: overlapping ranges are refused rather than guessed at.
+        self.exceptions.sort_by(|a, b| a.start_date.cmp(&b.start_date));
+        spans.sort();
+        for pair in spans.windows(2) {
+            let ((a0, a1), (b0, b1)) = (pair[0], pair[1]);
+            if b0 <= a1 {
+                return Err(Error::BadRequest(format!(
+                    "{} overlaps {}; each day can have only one limit",
+                    view::span_text(a0, a1),
+                    view::span_text(b0, b1)
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn save(&self, conn: &Connection, round_id: i64) -> Result<()> {
+        conn.execute(
+            "UPDATE rounds SET name = ?2, year = ?3, max_off_per_day = ?4, approval = ?5, show_names = ?6,
+                turn_hours = ?7 WHERE id = ?1",
+            params![
+                round_id,
+                self.name,
+                self.year,
+                self.max_off_per_day,
+                self.approval,
+                self.show_names,
+                self.turn_hours
+            ],
+        )?;
+        conn.execute("DELETE FROM round_limits WHERE round_id = ?1", [round_id])?;
+        for e in &self.exceptions {
+            conn.execute(
+                "INSERT INTO round_limits (round_id, start_date, end_date, max_off, label) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![round_id, e.start_date, e.end_date, e.max_off, e.label],
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub fn create_round(conn: &Connection, new: NewRound) -> Result<Round> {
-    let name = new.name.trim();
-    if name.is_empty() {
-        return Err(Error::BadRequest("name is required".into()));
-    }
-    if !(1900..=9999).contains(&new.year) {
-        return Err(Error::BadRequest("year must be between 1900 and 9999".into()));
-    }
-    if new.max_off_per_day < 1 {
-        return Err(Error::BadRequest("max_off_per_day must be at least 1".into()));
-    }
-    conn.execute(
+    let mut settings = Settings {
+        name: new.name,
+        year: new.year,
+        max_off_per_day: new.max_off_per_day,
+        approval: new.approval.unwrap_or_else(|| "manager".into()),
+        show_names: new.show_names.unwrap_or(false),
+        turn_hours: new.turn_hours,
+        exceptions: new.exceptions.unwrap_or_default(),
+    };
+    settings.check()?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "INSERT INTO rounds (name, year, status, max_off_per_day, current_staff_id) VALUES (?1, ?2, 'draft', ?3, NULL)",
-        params![name, new.year, new.max_off_per_day],
+        params![settings.name, settings.year, settings.max_off_per_day],
     )?;
-    get_round(conn, conn.last_insert_rowid())
+    let id = tx.last_insert_rowid();
+    settings.save(&tx, id)?;
+    tx.commit()?;
+    get_round(conn, id)
+}
+
+/// Change a draft round's settings. Once the round is open they are fixed.
+pub fn update_round(conn: &Connection, round_id: i64, upd: RoundUpdate) -> Result<Round> {
+    let round = get_round(conn, round_id)?;
+    if round.status != "draft" {
+        return Err(Error::Conflict(format!(
+            "this round is {}; its settings can only be changed while it is a draft",
+            round.status
+        )));
+    }
+    let mut settings = Settings {
+        name: upd.name.unwrap_or(round.name),
+        year: upd.year.unwrap_or(round.year),
+        max_off_per_day: upd.max_off_per_day.unwrap_or(round.max_off_per_day),
+        approval: upd.approval.unwrap_or(round.approval),
+        show_names: upd.show_names.unwrap_or(round.show_names),
+        turn_hours: upd.turn_hours.unwrap_or(round.turn_hours),
+        exceptions: upd.exceptions.unwrap_or(round.exceptions),
+    };
+    settings.check()?;
+    let tx = conn.unchecked_transaction()?;
+    settings.save(&tx, round_id)?;
+    tx.commit()?;
+    get_round(conn, round_id)
+}
+
+/// The daily limit on any date of a round: the default unless an exception covers it.
+struct Limits {
+    default: i64,
+    ranges: Vec<(NaiveDate, NaiveDate, i64)>,
+}
+
+impl Limits {
+    fn new(round: &Round) -> Self {
+        let ranges = round
+            .exceptions
+            .iter()
+            .filter_map(|e| Some((e.start_date.parse().ok()?, e.end_date.parse().ok()?, e.max_off)))
+            .collect();
+        Self { default: round.max_off_per_day, ranges }
+    }
+
+    fn on(&self, date: NaiveDate) -> i64 {
+        self.ranges.iter().find(|(s, e, _)| (*s..=*e).contains(&date)).map(|r| r.2).unwrap_or(self.default)
+    }
+
+    /// Every date whose limit differs from the default.
+    fn special_days(&self) -> Vec<(NaiveDate, i64)> {
+        let mut out = Vec::new();
+        for &(start, end, max) in self.ranges.iter().filter(|r| r.2 != self.default) {
+            let mut d = start;
+            while d <= end {
+                out.push((d, max));
+                d += Duration::days(1);
+            }
+        }
+        out
+    }
 }
 
 // ---------------------------------------------------------------- bids
 
-const BID_COLS: &str = "id, round_id, staff_id, dates, status, note, submitted_at, decided_at";
+const BID_COLS: &str = "id, round_id, staff_id, dates, status, note, submitted_at, decided_at, late";
 
 fn bid_from_row(r: &Row) -> rusqlite::Result<Bid> {
     let dates_json: String = r.get(3)?;
@@ -157,6 +346,7 @@ fn bid_from_row(r: &Row) -> rusqlite::Result<Bid> {
         note: r.get(5)?,
         submitted_at: r.get(6)?,
         decided_at: r.get(7)?,
+        late: r.get(8)?,
     })
 }
 
@@ -183,6 +373,7 @@ fn bids_for_round(conn: &Connection, round_id: i64) -> Result<Vec<Bid>> {
 }
 
 /// Insert or replace the (round, staff) bid row.
+#[allow(clippy::too_many_arguments)]
 fn upsert_bid(
     conn: &Connection,
     round_id: i64,
@@ -191,15 +382,16 @@ fn upsert_bid(
     status: &str,
     submitted_at: Option<&str>,
     decided_at: Option<&str>,
+    late: bool,
 ) -> Result<i64> {
     let dates_json = serde_json::to_string(dates).expect("serialize dates");
     conn.execute(
-        "INSERT INTO bids (round_id, staff_id, dates, status, note, submitted_at, decided_at)
-         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)
+        "INSERT INTO bids (round_id, staff_id, dates, status, note, submitted_at, decided_at, late)
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7)
          ON CONFLICT (round_id, staff_id) DO UPDATE SET
             dates = excluded.dates, status = excluded.status, note = NULL,
-            submitted_at = excluded.submitted_at, decided_at = excluded.decided_at",
-        params![round_id, staff_id, dates_json, status, submitted_at, decided_at],
+            submitted_at = excluded.submitted_at, decided_at = excluded.decided_at, late = excluded.late",
+        params![round_id, staff_id, dates_json, status, submitted_at, decided_at, late],
     )?;
     Ok(conn.query_row(
         "SELECT id FROM bids WHERE round_id = ?1 AND staff_id = ?2",
@@ -208,10 +400,15 @@ fn upsert_bid(
     )?)
 }
 
+/// Bids that hold days: approved, or waiting on the manager.
+fn holds_days(b: &Bid) -> bool {
+    b.status == "approved" || b.status == "pending"
+}
+
 /// Per-date counts of approved + pending bids in a round.
 fn day_counts(bids: &[Bid]) -> BTreeMap<String, i64> {
     let mut counts = BTreeMap::new();
-    for b in bids.iter().filter(|b| b.status == "approved" || b.status == "pending") {
+    for b in bids.iter().filter(|b| holds_days(b)) {
         for d in &b.dates {
             *counts.entry(d.clone()).or_insert(0) += 1;
         }
@@ -219,30 +416,38 @@ fn day_counts(bids: &[Bid]) -> BTreeMap<String, i64> {
     counts
 }
 
+/// A skipped person may bid at any time afterwards, open round or closed,
+/// from whatever is left. A withdrawn late bid leaves them skipped again.
+pub fn may_bid_late(bid: &Bid) -> bool {
+    bid.status == "skipped" || (bid.late && bid.status == "returned")
+}
+
 // ---------------------------------------------------------------- round detail
 
 pub fn round_detail(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
     let round = get_round(conn, round_id)?;
     let bids = bids_for_round(conn, round_id)?;
+    let staff = list_staff(conn)?;
 
-    let queue = list_staff(conn)?
-        .into_iter()
+    let queue = staff
+        .iter()
         .filter(|s| s.role == ROLE_STAFF)
         .map(|staff| {
             let bid = bids.iter().find(|b| b.staff_id == staff.id).cloned();
-            // A withdrawn bid is stored as "returned" with no decision time: the person
-            // is simply up again, and their earlier picks are kept to start from.
-            let withdrawn = bid.as_ref().is_some_and(|b| b.status == "returned" && b.decided_at.is_none());
-            let state = match bid.as_ref().map(|b| b.status.as_str()) {
-                Some("approved") => "approved",
-                Some("skipped") => "skipped",
-                Some("pending") => "pending_approval",
-                Some("returned") if !withdrawn => "returned",
+            let state = match bid.as_ref() {
+                Some(b) if b.status == "approved" => "approved",
+                Some(b) if b.status == "skipped" => "skipped",
+                Some(b) if b.status == "pending" => "pending_approval",
+                // A withdrawn bid is stored as "returned" with no decision time.
+                Some(b) if b.status == "returned" && b.decided_at.is_some() => "returned",
+                // Withdrawing a late bid leaves the person skipped, free to bid late again.
+                Some(b) if b.late => "skipped",
+                // Withdrawing an on-turn bid: the person is simply up again, earlier picks kept.
                 _ if round.current_staff_id == Some(staff.id) => "current",
                 _ => "waiting",
             };
             QueueEntry {
-                staff,
+                staff: staff.clone(),
                 state: state.to_string(),
                 state_label: view::state_label(state),
                 detail: String::new(),
@@ -252,24 +457,106 @@ pub fn round_detail(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
         })
         .collect();
 
-    let calendar = day_counts(&bids)
+    // Who holds each day, by seniority (staff is already in seniority order).
+    let mut days: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for s in &staff {
+        for b in bids.iter().filter(|b| b.staff_id == s.id && holds_days(b)) {
+            for d in &b.dates {
+                days.entry(d.clone()).or_default().push(s.name.clone());
+            }
+        }
+    }
+    let limits = Limits::new(&round);
+    for (d, _) in limits.special_days() {
+        days.entry(d.to_string()).or_default();
+    }
+    let calendar = days
         .into_iter()
-        .map(|(date, count)| CalendarDay { full: count >= round.max_off_per_day, date, count })
+        .map(|(date, names)| {
+            let limit = date.parse().map(|d| limits.on(d)).unwrap_or(limits.default);
+            let count = names.len() as i64;
+            CalendarDay { full: count >= limit, blocked: limit == 0, limit, count, names, date }
+        })
         .collect();
 
     Ok(RoundDetail { round, queue, calendar, viewer: None, manager: None })
 }
 
+// ---------------------------------------------------------------- turn clock
+
+/// Start a fresh clock for whoever is up, if the round has a time limit.
+fn start_clock(conn: &Connection, round_id: i64, now: DateTime<Utc>) -> Result<()> {
+    let hours: Option<i64> = conn.query_row("SELECT turn_hours FROM rounds WHERE id = ?1", [round_id], |r| r.get(0))?;
+    conn.execute(
+        "UPDATE rounds SET turn_deadline_at = ?2, turn_remaining_secs = NULL WHERE id = ?1",
+        params![round_id, hours.map(|h| stamp(now + Duration::hours(h)))],
+    )?;
+    Ok(())
+}
+
+/// Stop the clock while a bid waits on the manager, keeping the time that was left.
+fn pause_clock(conn: &Connection, round_id: i64, now: DateTime<Utc>) -> Result<()> {
+    let deadline: Option<String> =
+        conn.query_row("SELECT turn_deadline_at FROM rounds WHERE id = ?1", [round_id], |r| r.get(0))?;
+    let left = deadline.as_deref().and_then(parse_stamp).map(|d| (d - now).num_seconds().max(0));
+    conn.execute(
+        "UPDATE rounds SET turn_deadline_at = NULL, turn_remaining_secs = ?2 WHERE id = ?1",
+        params![round_id, left],
+    )?;
+    Ok(())
+}
+
+/// Carry on from a paused clock (after a withdraw), so withdrawing never buys extra time.
+fn resume_clock(conn: &Connection, round_id: i64, now: DateTime<Utc>) -> Result<()> {
+    let left: Option<i64> =
+        conn.query_row("SELECT turn_remaining_secs FROM rounds WHERE id = ?1", [round_id], |r| r.get(0))?;
+    if let Some(secs) = left {
+        conn.execute(
+            "UPDATE rounds SET turn_deadline_at = ?2, turn_remaining_secs = NULL WHERE id = ?1",
+            params![round_id, stamp(now + Duration::seconds(secs))],
+        )?;
+    }
+    Ok(())
+}
+
+/// Skip whoever is up in any open round whose turn clock ran out by `now`.
+/// Safe to call as often as you like: the next person's clock starts at `now`,
+/// so one call skips at most one person per round. Returns how many were skipped.
+pub fn expire_turns(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT id, current_staff_id, turn_deadline_at FROM rounds
+         WHERE status = 'open' AND current_staff_id IS NOT NULL AND turn_deadline_at IS NOT NULL",
+    )?;
+    let due: Vec<(i64, i64, String)> =
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut skipped = 0;
+    for (round_id, staff_id, deadline) in due {
+        if !parse_stamp(&deadline).is_some_and(|d| d <= now) {
+            continue;
+        }
+        // The clock is stopped while their bid is pending, but never skip over one.
+        if bid_for(conn, round_id, staff_id)?.is_some_and(|b| b.status == "pending") {
+            continue;
+        }
+        let tx = conn.unchecked_transaction()?;
+        skip_person(&tx, round_id, staff_id, now)?;
+        tx.commit()?;
+        skipped += 1;
+    }
+    Ok(skipped)
+}
+
 // ---------------------------------------------------------------- queue movement
 
-/// Most senior staff member (role=staff) with no approved/skipped bid in this round.
+/// Most senior staff member (role=staff) who still needs a turn: no approved or
+/// skipped bid, and no late bid (someone bidding late already had their turn).
 fn next_in_line(conn: &Connection, round_id: i64) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
             "SELECT s.id FROM staff s
              WHERE s.role = 'staff'
                AND NOT EXISTS (SELECT 1 FROM bids b WHERE b.round_id = ?1 AND b.staff_id = s.id
-                               AND b.status IN ('approved', 'skipped'))
+                               AND (b.status IN ('approved', 'skipped') OR b.late = 1))
              ORDER BY s.seniority_rank, s.id
              LIMIT 1",
             [round_id],
@@ -278,17 +565,24 @@ fn next_in_line(conn: &Connection, round_id: i64) -> Result<Option<i64>> {
         .optional()?)
 }
 
-/// Set current_staff_id to the next person in line, or close the round if none remain.
-fn advance(conn: &Connection, round_id: i64) -> Result<()> {
+/// Set current_staff_id to the next person in line and start their clock,
+/// or close the round if none remain.
+fn advance(conn: &Connection, round_id: i64, now: DateTime<Utc>) -> Result<()> {
     match next_in_line(conn, round_id)? {
-        Some(id) => conn.execute(
-            "UPDATE rounds SET status = 'open', current_staff_id = ?2 WHERE id = ?1",
-            params![round_id, id],
-        )?,
-        None => conn.execute(
-            "UPDATE rounds SET status = 'closed', current_staff_id = NULL WHERE id = ?1",
-            [round_id],
-        )?,
+        Some(id) => {
+            conn.execute(
+                "UPDATE rounds SET status = 'open', current_staff_id = ?2 WHERE id = ?1",
+                params![round_id, id],
+            )?;
+            start_clock(conn, round_id, now)?;
+        }
+        None => {
+            conn.execute(
+                "UPDATE rounds SET status = 'closed', current_staff_id = NULL,
+                    turn_deadline_at = NULL, turn_remaining_secs = NULL WHERE id = ?1",
+                [round_id],
+            )?;
+        }
     };
     Ok(())
 }
@@ -299,7 +593,7 @@ pub fn open_round(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
         return Err(Error::Conflict(format!("round is {}; only a draft round can be opened", round.status)));
     }
     let tx = conn.unchecked_transaction()?;
-    advance(&tx, round_id)?;
+    advance(&tx, round_id, Utc::now())?;
     tx.commit()?;
     round_detail(conn, round_id)
 }
@@ -311,17 +605,25 @@ fn parse_date(s: &str) -> Result<NaiveDate> {
     parsed.ok_or_else(|| Error::BadRequest(format!("invalid date \"{s}\"; expected YYYY-MM-DD")))
 }
 
+/// Submit days. The person who is up bids on their turn; someone who was
+/// skipped may bid late at any time, which never moves the queue. In an
+/// "auto" round a valid bid comes back already approved.
 pub fn submit_bid(conn: &Connection, round_id: i64, caller: &Staff, dates: Vec<String>) -> Result<Bid> {
     let round = get_round(conn, round_id)?;
-    if round.status != "open" {
-        return Err(Error::Conflict(format!("round is {}; bids are only accepted while it is open", round.status)));
+    let existing = bid_for(conn, round_id, caller.id)?;
+    if let Some(b) = existing.as_ref().filter(|b| holds_days(b)) {
+        return Err(Error::Conflict(format!("you already have a {} bid in this round", b.status)));
     }
-    if round.current_staff_id != Some(caller.id) {
-        return Err(Error::Forbidden("it is not your turn to bid".into()));
-    }
-    if let Some(existing) = bid_for(conn, round_id, caller.id)? {
-        if existing.status != "returned" {
-            return Err(Error::Conflict(format!("you already have a {} bid in this round", existing.status)));
+    let late = existing.as_ref().is_some_and(may_bid_late);
+    if !late {
+        if round.status != "open" {
+            return Err(Error::Conflict(format!(
+                "round is {}; bids are only accepted while it is open",
+                round.status
+            )));
+        }
+        if round.current_staff_id != Some(caller.id) {
+            return Err(Error::Forbidden("it is not your turn to bid".into()));
         }
     }
 
@@ -348,20 +650,37 @@ pub fn submit_bid(conn: &Connection, round_id: i64, caller: &Staff, dates: Vec<S
         )));
     }
 
+    parsed.sort();
+    let limits = Limits::new(&round);
     let counts = day_counts(&bids_for_round(conn, round_id)?);
-    let mut full: Vec<String> = parsed
+    let blocked: Vec<String> = parsed.iter().filter(|d| limits.on(**d) == 0).map(|d| d.to_string()).collect();
+    if !blocked.is_empty() {
+        return Err(Error::BadRequest(format!("nobody can be off on {}", view::date_ranges(&blocked).join(", "))));
+    }
+    let full: Vec<String> = parsed
         .iter()
+        .filter(|d| counts.get(&d.to_string()).copied().unwrap_or(0) >= limits.on(**d))
         .map(|d| d.to_string())
-        .filter(|d| counts.get(d).copied().unwrap_or(0) >= round.max_off_per_day)
         .collect();
     if !full.is_empty() {
-        full.sort();
         return Err(Error::BadRequest(format!("already full: {}", full.join(", "))));
     }
 
-    parsed.sort();
     let normalized: Vec<String> = parsed.iter().map(|d| d.to_string()).collect();
-    let id = upsert_bid(conn, round_id, caller.id, &normalized, "pending", Some(&now()), None)?;
+    let now = Utc::now();
+    let ts = stamp(now);
+    let auto = round.approval == "auto";
+    let (status, decided_at) = if auto { ("approved", Some(ts.as_str())) } else { ("pending", None) };
+    let tx = conn.unchecked_transaction()?;
+    let id = upsert_bid(&tx, round_id, caller.id, &normalized, status, Some(&ts), decided_at, late)?;
+    if !late {
+        if auto {
+            advance(&tx, round_id, now)?;
+        } else {
+            pause_clock(&tx, round_id, now)?;
+        }
+    }
+    tx.commit()?;
     get_bid(conn, id)
 }
 
@@ -373,29 +692,41 @@ fn pending_bid(conn: &Connection, bid_id: i64) -> Result<Bid> {
     Ok(bid)
 }
 
+/// Approve a waiting bid. An on-turn bid moves the queue on; a late one does not.
 pub fn approve_bid(conn: &Connection, bid_id: i64) -> Result<RoundDetail> {
     let bid = pending_bid(conn, bid_id)?;
+    let now = Utc::now();
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "UPDATE bids SET status = 'approved', decided_at = ?2 WHERE id = ?1",
-        params![bid_id, now()],
+        params![bid_id, stamp(now)],
     )?;
-    advance(&tx, bid.round_id)?;
+    if !bid.late {
+        advance(&tx, bid.round_id, now)?;
+    }
     tx.commit()?;
     round_detail(conn, bid.round_id)
 }
 
+/// Send a bid back. For the person who is up, their clock starts again in full.
 pub fn return_bid(conn: &Connection, bid_id: i64, note: Option<String>) -> Result<RoundDetail> {
     let bid = pending_bid(conn, bid_id)?;
     let note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-    conn.execute(
+    let now = Utc::now();
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "UPDATE bids SET status = 'returned', note = ?2, decided_at = ?3 WHERE id = ?1",
-        params![bid_id, note, now()],
+        params![bid_id, note, stamp(now)],
     )?;
+    if !bid.late {
+        start_clock(&tx, bid.round_id, now)?;
+    }
+    tx.commit()?;
     round_detail(conn, bid.round_id)
 }
 
-/// Take back a bid the manager has not decided yet. The person is up again with their picks kept.
+/// Take back a bid the manager has not decided yet, picks kept. On a turn the
+/// person is up again with the time they had left; a late bidder is skipped again.
 pub fn withdraw_bid(conn: &Connection, bid_id: i64, caller: &Staff) -> Result<RoundDetail> {
     let bid = get_bid(conn, bid_id)?;
     if bid.staff_id != caller.id {
@@ -407,11 +738,22 @@ pub fn withdraw_bid(conn: &Connection, bid_id: i64, caller: &Staff) -> Result<Ro
             bid.status
         )));
     }
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "UPDATE bids SET status = 'returned', note = NULL, submitted_at = NULL, decided_at = NULL WHERE id = ?1",
         [bid_id],
     )?;
+    if !bid.late {
+        resume_clock(&tx, bid.round_id, Utc::now())?;
+    }
+    tx.commit()?;
     round_detail(conn, bid.round_id)
+}
+
+/// Mark someone skipped and move the queue on. They can still bid late.
+fn skip_person(conn: &Connection, round_id: i64, staff_id: i64, now: DateTime<Utc>) -> Result<()> {
+    upsert_bid(conn, round_id, staff_id, &[], "skipped", None, Some(&stamp(now)), false)?;
+    advance(conn, round_id, now)
 }
 
 pub fn skip_current(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
@@ -426,9 +768,7 @@ pub fn skip_current(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
         return Err(Error::Conflict("they have a bid waiting; approve or return it instead".into()));
     }
     let tx = conn.unchecked_transaction()?;
-    let ts = now();
-    upsert_bid(&tx, round_id, current, &[], "skipped", None, Some(&ts))?;
-    advance(&tx, round_id)?;
+    skip_person(&tx, round_id, current, Utc::now())?;
     tx.commit()?;
     round_detail(conn, round_id)
 }
@@ -593,8 +933,8 @@ mod tests {
         let skipped = d.queue[0].bid.clone().unwrap();
         assert!(skipped.dates.is_empty());
         assert_eq!(d.round.current_staff_id, Some(staff[1].id));
-        // Skipped person can no longer bid.
-        assert!(matches!(submit_bid(&conn, round_id, &staff[0], days(1, 1)).unwrap_err(), Error::Forbidden(_)));
+        // Someone still waiting cannot bid out of turn.
+        assert!(matches!(submit_bid(&conn, round_id, &staff[2], days(1, 1)).unwrap_err(), Error::Forbidden(_)));
 
         // Skip someone with a returned bid too, then skip the rest: round closes.
         let b = submit_bid(&conn, round_id, &staff[1], days(1, 1)).unwrap();
@@ -607,5 +947,270 @@ mod tests {
         assert_eq!(d.round.status, "closed");
         assert_eq!(d.round.current_staff_id, None);
         assert!(d.queue.iter().all(|q| q.state == "skipped"));
+    }
+
+    fn round_with(conn: &Connection, extra: serde_json::Value) -> i64 {
+        let mut body = serde_json::json!({ "name": "Test", "year": 2027, "max_off_per_day": 2 });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        create_round(conn, serde_json::from_value(body).unwrap()).unwrap().id
+    }
+
+    fn deadline(conn: &Connection, round_id: i64) -> Option<DateTime<Utc>> {
+        get_round(conn, round_id).unwrap().turn_deadline_at.as_deref().and_then(parse_stamp)
+    }
+
+    /// True when two instants are within a few seconds (tests run in real time).
+    fn near(a: DateTime<Utc>, b: DateTime<Utc>) -> bool {
+        (a - b).num_seconds().abs() <= 5
+    }
+
+    #[test]
+    fn settings_default_to_todays_behaviour() {
+        let (conn, round_id, _) = setup();
+        let r = get_round(&conn, round_id).unwrap();
+        assert_eq!((r.approval.as_str(), r.show_names, r.turn_hours), ("manager", false, None));
+        assert!(r.exceptions.is_empty());
+        let r = get_round(&conn, round_with(&conn, serde_json::json!({}))).unwrap();
+        assert_eq!((r.approval.as_str(), r.show_names, r.turn_hours), ("manager", false, None));
+    }
+
+    #[test]
+    fn auto_approval_advances_the_queue() {
+        let (conn, _, staff) = setup();
+        let round_id = round_with(&conn, serde_json::json!({ "approval": "auto" }));
+        open_round(&conn, round_id).unwrap();
+        let bid = submit_bid(&conn, round_id, &staff[0], days(1, 3)).unwrap();
+        assert_eq!(bid.status, "approved");
+        assert!(bid.decided_at.is_some());
+        let d = round_detail(&conn, round_id).unwrap();
+        assert_eq!(state_of(&d, staff[0].id), "approved");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id));
+        // Nothing to withdraw or decide.
+        assert!(matches!(withdraw_bid(&conn, bid.id, &staff[0]).unwrap_err(), Error::Conflict(_)));
+        assert!(matches!(return_bid(&conn, bid.id, None).unwrap_err(), Error::Conflict(_)));
+        // Limits still apply.
+        submit_bid(&conn, round_id, &staff[1], days(1, 1)).unwrap();
+        let err = submit_bid(&conn, round_id, &staff[2], days(1, 1)).unwrap_err();
+        assert!(matches!(err, Error::BadRequest(ref m) if m.contains("already full")), "{err:?}");
+    }
+
+    #[test]
+    fn settings_are_checked() {
+        let (conn, round_id, _) = setup();
+        let bad = |v: serde_json::Value| {
+            let upd: RoundUpdate = serde_json::from_value(v).unwrap();
+            update_round(&conn, round_id, upd).unwrap_err()
+        };
+        for v in [
+            serde_json::json!({ "approval": "sometimes" }),
+            serde_json::json!({ "turn_hours": 0 }),
+            serde_json::json!({ "max_off_per_day": 0 }),
+            serde_json::json!({ "exceptions": [{ "start_date": "2027-12-26", "end_date": "2027-12-24", "max_off": 0 }] }),
+            serde_json::json!({ "exceptions": [{ "start_date": "2028-01-01", "end_date": "2028-01-01", "max_off": 0 }] }),
+            serde_json::json!({ "exceptions": [{ "start_date": "2027-12-24", "end_date": "2027-12-24", "max_off": -1 }] }),
+        ] {
+            assert!(matches!(bad(v.clone()), Error::BadRequest(_)), "{v}");
+        }
+        // Overlapping ranges are refused, whichever order they come in.
+        let err = bad(serde_json::json!({ "exceptions": [
+            { "start_date": "2027-12-25", "end_date": "2027-12-31", "max_off": 1 },
+            { "start_date": "2027-12-20", "end_date": "2027-12-25", "max_off": 0 },
+        ] }));
+        assert!(matches!(err, Error::BadRequest(ref m) if m == "Dec 20 – Dec 25 overlaps Dec 25 – Dec 31; each day can have only one limit"), "{err:?}");
+        // Moving the year away from the exceptions is refused too.
+        let upd = serde_json::from_value(serde_json::json!({
+            "exceptions": [{ "start_date": "2027-12-24", "end_date": "2027-12-26", "max_off": 0, "label": " Holiday " }]
+        }))
+        .unwrap();
+        let r = update_round(&conn, round_id, upd).unwrap();
+        assert_eq!(r.exceptions[0].label.as_deref(), Some("Holiday"));
+        assert!(matches!(bad(serde_json::json!({ "year": 2028 })), Error::BadRequest(_)));
+    }
+
+    #[test]
+    fn settings_edit_in_draft_and_lock_once_open() {
+        let (conn, round_id, _) = setup();
+        let upd = |v: serde_json::Value| update_round(&conn, round_id, serde_json::from_value(v).unwrap());
+        let r = upd(serde_json::json!({ "approval": "auto", "show_names": true, "turn_hours": 48 })).unwrap();
+        assert_eq!((r.approval.as_str(), r.show_names, r.turn_hours), ("auto", true, Some(48)));
+        // Omitted fields are kept; null switches the time limit off.
+        let r = upd(serde_json::json!({ "name": "Renamed" })).unwrap();
+        assert_eq!((r.name.as_str(), r.turn_hours), ("Renamed", Some(48)));
+        let r = upd(serde_json::json!({ "turn_hours": null })).unwrap();
+        assert_eq!(r.turn_hours, None);
+
+        open_round(&conn, round_id).unwrap();
+        assert!(matches!(upd(serde_json::json!({ "show_names": false })).unwrap_err(), Error::Conflict(_)));
+        assert!(get_round(&conn, round_id).unwrap().show_names);
+    }
+
+    #[test]
+    fn exceptions_limit_bids_and_show_on_the_calendar() {
+        let (conn, _, staff) = setup();
+        let round_id = round_with(
+            &conn,
+            serde_json::json!({ "exceptions": [
+                { "start_date": "2027-12-24", "end_date": "2027-12-26", "max_off": 0, "label": "Holiday" },
+                { "start_date": "2027-03-01", "end_date": "2027-03-02", "max_off": 1 },
+                { "start_date": "2027-08-01", "end_date": "2027-08-01", "max_off": 3 },
+                { "start_date": "2027-09-01", "end_date": "2027-09-01", "max_off": 2 },
+            ] }),
+        );
+        open_round(&conn, round_id).unwrap();
+
+        // A blackout refuses the bid, naming the days.
+        let err = submit_bid(&conn, round_id, &staff[0], vec!["2027-12-23".into(), "2027-12-25".into()]).unwrap_err();
+        assert!(matches!(err, Error::BadRequest(ref m) if m == "nobody can be off on Sat Dec 25"), "{err:?}");
+
+        // A lower limit fills sooner; a higher one later.
+        let b = submit_bid(&conn, round_id, &staff[0], vec!["2027-03-01".into(), "2027-08-01".into()]).unwrap();
+        approve_bid(&conn, b.id).unwrap();
+        let err = submit_bid(&conn, round_id, &staff[1], vec!["2027-03-01".into()]).unwrap_err();
+        assert!(matches!(err, Error::BadRequest(ref m) if m.contains("2027-03-01")), "{err:?}");
+        let b = submit_bid(&conn, round_id, &staff[1], vec!["2027-08-01".into()]).unwrap();
+        approve_bid(&conn, b.id).unwrap();
+        submit_bid(&conn, round_id, &staff[2], vec!["2027-08-01".into()]).unwrap();
+
+        let d = round_detail(&conn, round_id).unwrap();
+        let day = |date: &str| d.calendar.iter().find(|c| c.date == date).cloned();
+        let xmas = day("2027-12-25").unwrap();
+        assert_eq!((xmas.count, xmas.limit, xmas.blocked, xmas.full), (0, 0, true, true));
+        assert!(day("2027-12-24").is_some() && day("2027-12-26").is_some() && day("2027-12-27").is_none());
+        let m1 = day("2027-03-01").unwrap();
+        assert_eq!((m1.count, m1.limit, m1.blocked, m1.full), (1, 1, false, true));
+        let m2 = day("2027-03-02").unwrap();
+        assert_eq!((m2.count, m2.limit, m2.full), (0, 1, false));
+        let aug = day("2027-08-01").unwrap();
+        assert_eq!((aug.count, aug.limit, aug.full), (3, 3, true));
+        assert_eq!(aug.names, vec![staff[0].name.clone(), staff[1].name.clone(), staff[2].name.clone()]);
+        // Same as the default: not listed unless someone is off.
+        assert!(day("2027-09-01").is_none());
+        assert_eq!(d.calendar.len(), 3 + 2 + 1);
+    }
+
+    #[test]
+    fn turn_clock_runs_out_and_skips() {
+        let (conn, _, staff) = setup();
+        let round_id = round_with(&conn, serde_json::json!({ "turn_hours": 48 }));
+        let t0 = Utc::now();
+        open_round(&conn, round_id).unwrap();
+        let due = deadline(&conn, round_id).unwrap();
+        assert!(near(due, t0 + Duration::hours(48)));
+
+        assert_eq!(expire_turns(&conn, t0 + Duration::hours(47)).unwrap(), 0);
+        let later = t0 + Duration::hours(49);
+        assert_eq!(expire_turns(&conn, later).unwrap(), 1);
+        let d = round_detail(&conn, round_id).unwrap();
+        assert_eq!(state_of(&d, staff[0].id), "skipped");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id));
+        // The next clock starts when the turn passed, so calling again does nothing.
+        assert!(near(deadline(&conn, round_id).unwrap(), later + Duration::hours(48)));
+        assert_eq!(expire_turns(&conn, later).unwrap(), 0);
+        assert_eq!(round_detail(&conn, round_id).unwrap().round.current_staff_id, Some(staff[1].id));
+    }
+
+    #[test]
+    fn turn_clock_stops_while_pending_and_restarts_on_return() {
+        let (conn, _, staff) = setup();
+        let round_id = round_with(&conn, serde_json::json!({ "turn_hours": 48 }));
+        open_round(&conn, round_id).unwrap();
+        let first_due = deadline(&conn, round_id).unwrap();
+
+        // Waiting on the manager: no clock, however long it takes.
+        let bid = submit_bid(&conn, round_id, &staff[0], days(1, 2)).unwrap();
+        assert_eq!(deadline(&conn, round_id), None);
+        assert_eq!(expire_turns(&conn, Utc::now() + Duration::hours(1000)).unwrap(), 0);
+
+        // Withdrawing carries on with the time that was left rather than a fresh clock.
+        withdraw_bid(&conn, bid.id, &staff[0]).unwrap();
+        assert!(near(deadline(&conn, round_id).unwrap(), first_due));
+
+        // Returning gives the full time again.
+        let bid = submit_bid(&conn, round_id, &staff[0], days(1, 2)).unwrap();
+        let returned_at = Utc::now();
+        return_bid(&conn, bid.id, None).unwrap();
+        assert!(near(deadline(&conn, round_id).unwrap(), returned_at + Duration::hours(48)));
+        assert_eq!(expire_turns(&conn, returned_at + Duration::hours(47)).unwrap(), 0);
+        assert_eq!(expire_turns(&conn, returned_at + Duration::hours(49)).unwrap(), 1);
+        let d = round_detail(&conn, round_id).unwrap();
+        assert_eq!(state_of(&d, staff[0].id), "skipped");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id));
+
+        // No time limit: no clock at all.
+        let (conn, round_id, _) = setup();
+        open_round(&conn, round_id).unwrap();
+        assert_eq!(deadline(&conn, round_id), None);
+        assert_eq!(expire_turns(&conn, Utc::now() + Duration::hours(10_000)).unwrap(), 0);
+    }
+
+    #[test]
+    fn late_bid_in_open_round_leaves_the_queue_alone() {
+        let (conn, round_id, staff) = setup();
+        open_round(&conn, round_id).unwrap();
+        skip_current(&conn, round_id).unwrap();
+        let late = submit_bid(&conn, round_id, &staff[0], days(1, 2)).unwrap();
+        assert_eq!((late.status.as_str(), late.late), ("pending", true));
+        let d = round_detail(&conn, round_id).unwrap();
+        assert_eq!(state_of(&d, staff[0].id), "pending_approval");
+        assert_eq!(state_of(&d, staff[1].id), "current");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id));
+
+        // The person who is up bids too: two bids wait on the manager.
+        let on_turn = submit_bid(&conn, round_id, &staff[1], days(10, 2)).unwrap();
+        assert!(!on_turn.late);
+        let d = approve_bid(&conn, late.id).unwrap();
+        assert_eq!(state_of(&d, staff[0].id), "approved");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id), "approving a late bid doesn't move the queue");
+        let d = approve_bid(&conn, on_turn.id).unwrap();
+        assert_eq!(d.round.current_staff_id, Some(staff[2].id));
+        // Their late days count against the daily limit like anyone's.
+        assert_eq!(d.calendar.iter().find(|c| c.date == "2027-03-01").unwrap().count, 1);
+    }
+
+    #[test]
+    fn late_bid_in_closed_round() {
+        let (conn, _, staff) = setup();
+        let round_id = round_with(&conn, serde_json::json!({ "approval": "auto" }));
+        open_round(&conn, round_id).unwrap();
+        let mut d = skip_current(&conn, round_id).unwrap();
+        while d.round.status == "open" {
+            d = skip_current(&conn, round_id).unwrap();
+        }
+        // Auto approval applies to late bids too, and the round stays closed.
+        let late = submit_bid(&conn, round_id, &staff[3], days(1, 3)).unwrap();
+        assert_eq!((late.status.as_str(), late.late), ("approved", true));
+        let d = round_detail(&conn, round_id).unwrap();
+        assert_eq!((d.round.status.as_str(), d.round.current_staff_id), ("closed", None));
+        assert_eq!(state_of(&d, staff[3].id), "approved");
+        // Approved once is final.
+        assert!(matches!(submit_bid(&conn, round_id, &staff[3], days(9, 1)).unwrap_err(), Error::Conflict(_)));
+    }
+
+    #[test]
+    fn late_bid_can_be_returned_resubmitted_and_withdrawn() {
+        let (conn, round_id, staff) = setup();
+        open_round(&conn, round_id).unwrap();
+        skip_current(&conn, round_id).unwrap();
+        let s = &staff[0];
+        let late = submit_bid(&conn, round_id, s, days(1, 2)).unwrap();
+
+        let d = return_bid(&conn, late.id, Some("Pick later dates".into())).unwrap();
+        assert_eq!(state_of(&d, s.id), "returned");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id));
+
+        let again = submit_bid(&conn, round_id, s, days(5, 2)).unwrap();
+        assert_eq!((again.id, again.status.as_str(), again.late), (late.id, "pending", true));
+
+        let d = withdraw_bid(&conn, again.id, s).unwrap();
+        assert_eq!(state_of(&d, s.id), "skipped", "withdrawing a late bid leaves them skipped");
+        assert_eq!(d.round.current_staff_id, Some(staff[1].id));
+
+        // Still skipped, so still allowed to bid late, and the queue still doesn't care.
+        let third = submit_bid(&conn, round_id, s, days(5, 1)).unwrap();
+        assert!(third.late);
+        approve_bid(&conn, third.id).unwrap();
+        let b = submit_bid(&conn, round_id, &staff[1], days(20, 1)).unwrap();
+        let d = approve_bid(&conn, b.id).unwrap();
+        assert_eq!(d.round.current_staff_id, Some(staff[2].id));
     }
 }

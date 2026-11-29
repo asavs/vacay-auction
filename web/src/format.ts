@@ -37,3 +37,20 @@ export function formatTimestamp(ts: string | null | undefined): string {
 export function plural(n: number, word: string, pluralWord = word + "s"): string {
   return `${n} ${n === 1 ? word : pluralWord}`;
 }
+
+/** A run of days without weekdays: "Dec 24 – Dec 26" or "Dec 25" (same shape as the backend's rules). */
+export function formatSpan(start: IsoDate, end: IsoDate): string {
+  const short = (iso: IsoDate) => {
+    const [, m, d] = parts(iso);
+    return `${MONTHS[m - 1].slice(0, 3)} ${d}`;
+  };
+  return start === end ? short(start) : `${short(start)} – ${short(end)}`;
+}
+
+/** "Monday, July 5", for titles. */
+export function formatLongDate(iso: IsoDate): string {
+  const [y, m, d] = parts(iso);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return `${DOWS_LONG[dow]}, ${MONTHS[m - 1]} ${d}`;
+}
+const DOWS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

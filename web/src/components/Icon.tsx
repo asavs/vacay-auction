@@ -4,7 +4,7 @@ import { useId } from "react";
 import type { BannerKind } from "../types";
 
 type Glyph =
-  | "back" | "chevron" | "refresh" | "plus" | "people" | "calendar"
+  | "back" | "chevron" | "refresh" | "plus" | "people" | "calendar" | "check"
   | BannerKind;
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -28,6 +28,7 @@ function shape(name: Glyph) {
     case "back": return <path {...stroke} d="M14.5 5 8 12l6.5 7" />;
     case "chevron": return <path {...stroke} strokeWidth={2.6} d="M9.5 6 15 12l-5.5 6" />;
     case "refresh": return <path {...stroke} d="M19 12a7 7 0 1 1-2.6-5.4M17 3v4h-4" />;
+    case "check": return <path {...stroke} strokeWidth={2.6} d="M5.5 12.5l4.5 4.5 8.5-10" />;
     case "plus": return <path {...stroke} d="M12 5v14M5 12h14" />;
     case "people":
       return <path fill="currentColor" d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-7 8c0-3.3 3.1-6 7-6s7 2.7 7 6v1H2v-1Zm15.5-8.5a3 3 0 1 0-1.6-5.5 5.4 5.4 0 0 1 0 5 3 3 0 0 0 1.6.5ZM18 20v-1a7 7 0 0 0-2-4.9c3.300-.3 6 2 6 4.900v1h-4Z" />;

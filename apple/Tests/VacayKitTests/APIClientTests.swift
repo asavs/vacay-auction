@@ -84,6 +84,7 @@ final class APIClientTests: XCTestCase {
             (try client.makeRequest(API.approveBid(9)), "POST", "/api/bids/9/approve"),
             (try client.makeRequest(API.returnBid(9, note: "x")), "POST", "/api/bids/9/return"),
             (try client.makeRequest(API.submitBid(roundId: 3, dates: [])), "POST", "/api/rounds/3/bids"),
+            (try client.makeRequest(API.updateRound(3, RoundUpdate(name: "x"))), "PUT", "/api/rounds/3"),
         ]
         for (request, method, path) in cases {
             XCTAssertEqual(request.httpMethod, method, path)
@@ -113,11 +114,58 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(staffBody["role"] as? String, "staff")
     }
 
+    func testNewRoundCarriesSettings() throws {
+        var form = RoundSettingsForm(year: 2027)
+        form.approval = .auto
+        form.showNames = true
+        form.addException(DayLimit(startDate: DayDate("2027-12-24")!, endDate: DayDate("2027-12-26")!, maxOff: 0, label: "Christmas"))
+        form.addException(DayLimit(startDate: DayDate("2027-07-01")!, endDate: DayDate("2027-07-31")!, maxOff: 1))
+        let body = try json(API.createRound(form.newRound).body)
+        XCTAssertEqual(body["name"] as? String, "2027 vacation bid")
+        XCTAssertEqual(body["approval"] as? String, "auto")
+        XCTAssertEqual(body["show_names"] as? Bool, true)
+        XCTAssertEqual(body["turn_hours"] as? Int, 48)
+        let exceptions = try XCTUnwrap(body["exceptions"] as? [[String: Any]])
+        XCTAssertEqual(exceptions.map { $0["start_date"] as? String }, ["2027-07-01", "2027-12-24"], "sorted by start")
+        XCTAssertEqual(exceptions[1]["end_date"] as? String, "2027-12-26")
+        XCTAssertEqual(exceptions[1]["max_off"] as? Int, 0)
+        XCTAssertEqual(exceptions[1]["label"] as? String, "Christmas")
+        XCTAssertNil(exceptions[0]["label"], "no label: left out")
+
+        form.limitTurns = false
+        let noLimit = try json(API.createRound(form.newRound).body)
+        XCTAssertNil(noLimit["turn_hours"], "omitted means no limit on create")
+    }
+
+    func testUpdateRoundBodyIsPartialAndSendsExplicitNull() throws {
+        let partial = try XCTUnwrap(API.updateRound(3, RoundUpdate(showNames: true)).body)
+        XCTAssertEqual(String(decoding: partial, as: UTF8.self), #"{"show_names":true}"#)
+
+        let off = try XCTUnwrap(API.updateRound(3, RoundUpdate(turnHours: .some(nil))).body)
+        XCTAssertEqual(String(decoding: off, as: UTF8.self), #"{"turn_hours":null}"#)
+
+        let set = try XCTUnwrap(API.updateRound(3, RoundUpdate(turnHours: 24, exceptions: [])).body)
+        XCTAssertEqual(String(decoding: set, as: UTF8.self), #"{"exceptions":[],"turn_hours":24}"#)
+
+        let round = Round(id: 3, name: "Bid", year: 2027, status: .draft, maxOffPerDay: 2, currentStaffId: nil,
+                          approval: .auto, showNames: true, turnHours: 72,
+                          exceptions: [DayLimit(startDate: DayDate("2027-12-25")!, endDate: DayDate("2027-12-25")!, maxOff: 0)])
+        var form = RoundSettingsForm(round: round)
+        XCTAssertTrue(form.limitTurns)
+        XCTAssertEqual(form.turnHours, 72)
+        form.limitTurns = false
+        let body = try json(API.updateRound(3, form.update).body)
+        XCTAssertTrue(body["turn_hours"] is NSNull, "the limit is turned off with an explicit null")
+        XCTAssertEqual(body["max_off_per_day"] as? Int, 2)
+        XCTAssertEqual(body["approval"] as? String, "auto")
+        XCTAssertEqual((body["exceptions"] as? [[String: Any]])?.count, 1)
+    }
+
     func testSubmitBidRoundTripThroughStub() async throws {
         StubURLProtocol.handler = { _ in
             (200, Data("""
             { "id": 40, "round_id": 3, "staff_id": 2, "dates": ["2027-01-02", "2027-03-04"], "date_ranges": ["Sat Jan 2", "Thu Mar 4"],
-              "status": "pending", "note": null, "submitted_at": "2027-01-01T00:00:00Z", "decided_at": null }
+              "status": "pending", "note": null, "submitted_at": "2027-01-01T00:00:00Z", "decided_at": null, "late": false }
             """.utf8))
         }
         let client = APIClient(baseURL: base, staffId: 2, session: StubURLProtocol.session())

@@ -25,8 +25,7 @@ public final class RoundDetailViewModel {
         self.roundId = roundId
         self.me = me
         self.client = client
-        self.detail = detail
-        if detail != nil { prefillFromReturnedBid() }
+        if let detail { apply(detail) }
     }
 
     // MARK: Derived state
@@ -46,9 +45,11 @@ public final class RoundDetailViewModel {
         calendarIndex[day]
     }
 
-    private var calendarIndex: [DayDate: CalendarDay] {
-        Dictionary((detail?.calendar ?? []).map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
-    }
+    /// `detail.calendar` by date, rebuilt whenever a new detail arrives.
+    public private(set) var calendarIndex: [DayDate: CalendarDay] = [:]
+
+    /// Whether any day of the round is blocked (nobody may be off).
+    public var hasBlockedDays: Bool { detail?.calendar.contains(where: \.blocked) ?? false }
 
     public func isSelected(_ day: DayDate) -> Bool { selection.contains(day) }
 
@@ -56,7 +57,7 @@ public final class RoundDetailViewModel {
     public func isSelectable(_ day: DayDate) -> Bool {
         guard canBid else { return false }
         if selection.contains(day) { return true } // can always deselect
-        if calendarInfo(for: day)?.full == true { return false }
+        if let info = calendarInfo(for: day), info.full || info.blocked { return false }
         return selection.count < allotment
     }
 
@@ -119,8 +120,21 @@ public final class RoundDetailViewModel {
         await perform { try await self.client.send(API.returnBid(bidId, note: note)) }
     }
 
+    /// Saves a draft round's settings, then reloads. Errors are thrown for the sheet to show.
+    public func updateSettings(_ update: RoundUpdate) async throws {
+        isWorking = true
+        defer { isWorking = false }
+        _ = try await client.send(API.updateRound(roundId, update))
+        apply(try await client.send(API.round(roundId)))
+        errorMessage = nil
+    }
+
     public func skipCurrent() async {
         await perform { try await self.client.send(API.skipCurrent(roundId: self.roundId)) }
+    }
+
+    public static func index(_ calendar: [CalendarDay]) -> [DayDate: CalendarDay] {
+        Dictionary(calendar.map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     // MARK: Private
@@ -138,6 +152,7 @@ public final class RoundDetailViewModel {
 
     private func apply(_ newDetail: RoundDetail) {
         detail = newDetail
+        calendarIndex = RoundDetailViewModel.index(newDetail.calendar)
         if !canBid {
             selection.removeAll()
             prefilled = [] // so a withdrawn bid's days are offered again

@@ -107,7 +107,19 @@ enum DateText {
     private static let shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+    private static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
     static func short(_ day: DayDate) -> String {
         "\(shortMonths[day.month - 1]) \(day.day)"
+    }
+
+    /// "Monday, January 11"
+    static func long(_ day: DayDate) -> String {
+        "\(weekdays[day.weekday]), \(MonthGrid.monthNames[day.month - 1]) \(day.day)"
+    }
+
+    /// "Dec 24 – Dec 26", or "Dec 25" for one day.
+    static func span(_ start: DayDate, _ end: DayDate) -> String {
+        start == end ? short(start) : "\(short(start)) – \(short(end))"
     }
 }

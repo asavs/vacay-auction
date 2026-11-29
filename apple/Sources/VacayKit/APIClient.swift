@@ -3,6 +3,7 @@ import Foundation
 public enum HTTPMethod: String, Sendable {
     case get = "GET"
     case post = "POST"
+    case put = "PUT"
 }
 
 /// A typed description of one API call. Build them with the `API` factory.
@@ -50,6 +51,11 @@ public enum API {
 
     public static func createRound(_ round: NewRound) -> Endpoint<Round> {
         Endpoint(method: .post, path: "/api/rounds", body: encode(round))
+    }
+
+    /// Changes a draft round's settings. The server answers 409 once the round is open.
+    public static func updateRound(_ id: Int, _ update: RoundUpdate) -> Endpoint<Round> {
+        Endpoint(method: .put, path: "/api/rounds/\(id)", body: encode(update))
     }
 
     public static func round(_ id: Int) -> Endpoint<RoundDetail> {

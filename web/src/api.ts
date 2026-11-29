@@ -1,7 +1,7 @@
 // Typed API client. Every backend call goes through here, so the base path and
 // the prototype auth header (X-Staff-Id) live in exactly one place.
 
-import type { Bid, IsoDate, NewRound, NewStaff, Round, RoundDetail, Staff } from "./types";
+import type { Bid, IsoDate, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff } from "./types";
 
 // Relative: same origin in production (backend serves dist/ at /),
 // proxied to http://localhost:8080 by the Vite dev server.
@@ -43,7 +43,7 @@ export function setStaffId(id: number | null): void {
 
 // ---- core request ----
 
-type Method = "GET" | "POST";
+type Method = "GET" | "POST" | "PUT";
 
 async function request<T>(method: Method, path: string, body?: unknown, auth = true): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -89,6 +89,7 @@ export const api = {
 
   listRounds: () => request<Round[]>("GET", "/rounds"),
   createRound: (round: NewRound) => request<Round>("POST", "/rounds", round),
+  updateRound: (id: number, changes: RoundUpdate) => request<Round>("PUT", `/rounds/${id}`, changes),
   getRound: (id: number) => request<RoundDetail>("GET", `/rounds/${id}`),
   openRound: (id: number) => request<RoundDetail>("POST", `/rounds/${id}/open`),
   skipCurrent: (roundId: number) => request<RoundDetail>("POST", `/rounds/${roundId}/skip`),

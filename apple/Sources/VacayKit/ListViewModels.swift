@@ -26,17 +26,74 @@ public final class RoundsViewModel {
         }
     }
 
-    /// Returns the created round, or nil (with `errorMessage` set) on failure.
+    /// Creates a draft round and reloads the list. Errors are thrown for the sheet to show.
     @discardableResult
-    public func create(_ newRound: NewRound) async -> Round? {
-        do {
-            let round = try await client.send(API.createRound(newRound))
-            await load()
-            return round
-        } catch {
-            errorMessage = error.localizedDescription
-            return nil
-        }
+    public func create(_ newRound: NewRound) async throws -> Round {
+        let round = try await client.send(API.createRound(newRound))
+        await load()
+        return round
+    }
+}
+
+/// The fields of the new-round / edit-settings sheet. Local form state only.
+public struct RoundSettingsForm: Hashable, Sendable {
+    public var name: String
+    public var year: Int
+    public var maxOffPerDay: Int
+    public var approval: Approval
+    public var limitTurns: Bool
+    /// Kept while the limit is off so turning it back on restores the last value.
+    public var turnHours: Int
+    public var showNames: Bool
+    public var exceptions: [DayLimit]
+
+    public static let defaultTurnHours = 48
+
+    /// Defaults for a new round.
+    public init(year: Int) {
+        name = ""
+        self.year = year
+        maxOffPerDay = 2
+        approval = .manager
+        limitTurns = true
+        turnHours = Self.defaultTurnHours
+        showNames = false
+        exceptions = []
+    }
+
+    /// Prefilled from an existing round.
+    public init(round: Round) {
+        name = round.name
+        year = round.year
+        maxOffPerDay = round.maxOffPerDay
+        approval = round.approval
+        limitTurns = round.turnHours != nil
+        turnHours = round.turnHours ?? Self.defaultTurnHours
+        showNames = round.showNames
+        exceptions = round.exceptions
+    }
+
+    /// The name to send: the typed one, or "<year> vacation bid" when left blank.
+    public var resolvedName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "\(year) vacation bid" : trimmed
+    }
+
+    public var newRound: NewRound {
+        NewRound(name: resolvedName, year: year, maxOffPerDay: maxOffPerDay, approval: approval,
+                 showNames: showNames, turnHours: limitTurns ? turnHours : nil, exceptions: exceptions)
+    }
+
+    /// Every field, with an explicit null for `turn_hours` when the limit is off.
+    public var update: RoundUpdate {
+        RoundUpdate(name: resolvedName, year: year, maxOffPerDay: maxOffPerDay, approval: approval,
+                    showNames: showNames, turnHours: .some(limitTurns ? turnHours : nil), exceptions: exceptions)
+    }
+
+    /// Adds a range and keeps the list in date order.
+    public mutating func addException(_ limit: DayLimit) {
+        exceptions.append(limit)
+        exceptions.sort { $0.startDate < $1.startDate }
     }
 }
 

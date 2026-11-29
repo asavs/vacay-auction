@@ -4,8 +4,9 @@
 //! backend now decides once and the clients only draw it. Nothing here
 //! changes data; `bidding` still enforces the rules.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 
+use crate::bidding::{may_bid_late, parse_stamp};
 use crate::feed::runs;
 use crate::models::*;
 
@@ -34,6 +35,42 @@ pub fn round_summary(max_off_per_day: i64) -> String {
     }
 }
 
+/// A run of days without weekdays, for rules: "Dec 24 – Dec 26" or "Dec 25".
+pub fn span_text(start: NaiveDate, end: NaiveDate) -> String {
+    let fmt = |d: NaiveDate| d.format("%b %-d").to_string();
+    if start == end { fmt(start) } else { format!("{} – {}", fmt(start), fmt(end)) }
+}
+
+/// The round's rules as short sentences a client can list as they are.
+pub fn round_rules(round: &Round) -> Vec<String> {
+    let mut rules = vec![round_summary(round.max_off_per_day)];
+    for e in &round.exceptions {
+        let (Ok(start), Ok(end)) = (e.start_date.parse(), e.end_date.parse()) else { continue };
+        let who = match e.max_off {
+            0 => "Nobody off".to_string(),
+            1 => "1 person off".to_string(),
+            n => format!("Up to {n} people off"),
+        };
+        let mut rule = format!("{who} {}", span_text(start, end));
+        if let Some(label) = &e.label {
+            rule.push_str(&format!(" ({label})"));
+        }
+        rules.push(rule);
+    }
+    rules.push(
+        if round.approval == "auto" { "Bids are approved automatically" } else { "Your manager approves each bid" }.into(),
+    );
+    if let Some(h) = round.turn_hours {
+        rules.push(format!("{} per turn", plural(h, "hour")));
+    }
+    rules.push(
+        if round.show_names { "Everyone can see who is off each day" } else { "Only the manager can see who is off each day" }
+            .into(),
+    );
+    rules.push("If you are skipped, you can still bid later on the days that are left".into());
+    rules
+}
+
 pub fn state_label(state: &str) -> String {
     match state {
         "waiting" => "Waiting",
@@ -57,41 +94,80 @@ pub fn date_ranges(dates: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A length of time in words: "1 day 3 hours", "5 hours 20 minutes", "less than a minute".
+pub fn duration_words(secs: i64) -> String {
+    if secs < 60 {
+        return "less than a minute".into();
+    }
+    let (d, h, m) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60);
+    let parts: &[(i64, &str)] = if d > 0 {
+        &[(d, "day"), (h, "hour")]
+    } else if h > 0 {
+        &[(h, "hour"), (m, "minute")]
+    } else {
+        &[(m, "minute")]
+    };
+    parts.iter().filter(|(n, _)| *n > 0).map(|(n, w)| plural(*n, w)).collect::<Vec<_>>().join(" ")
+}
+
+/// Time left on the current person's turn, in words, while their clock is running.
+/// Rounded up to the minute so a fresh 72-hour turn reads "3 days", not "2 days 23 hours".
+fn time_left(round: &Round, now: DateTime<Utc>) -> Option<String> {
+    let due = parse_stamp(round.turn_deadline_at.as_deref()?)?;
+    let secs = (due - now).num_seconds().max(0);
+    Some(duration_words((secs + 59) / 60 * 60))
+}
+
 fn banner(kind: &str, tone: &str, title: impl Into<String>, body: Option<String>) -> Banner {
     Banner { kind: kind.into(), tone: tone.into(), title: title.into(), body }
 }
 
-/// States that still need a turn.
-fn unfinished(state: &str) -> bool {
-    !matches!(state, "approved" | "skipped")
+fn is_late(entry: &QueueEntry) -> bool {
+    entry.bid.as_ref().is_some_and(|b| b.late)
 }
 
-fn banner_for(detail: &RoundDetail, index: usize) -> Banner {
+/// People who still need a turn. Someone bidding late already had theirs.
+fn unfinished(entry: &QueueEntry) -> bool {
+    !matches!(entry.state.as_str(), "approved" | "skipped") && !is_late(entry)
+}
+
+fn banner_for(detail: &RoundDetail, index: usize, now: DateTime<Utc>) -> Banner {
     let entry = &detail.queue[index];
     let days = entry.bid.as_ref().map(|b| b.dates.len() as i64).unwrap_or(0);
+    let late = is_late(entry);
     match entry.state.as_str() {
         "approved" => return banner("approved", "success", "Approved", Some(format!("{} locked in.", plural(days, "day")))),
+        // Skipped people may always bid late (a skipped person is never in a draft round).
         "skipped" => {
             return banner(
                 "skipped",
-                "warning",
+                "action",
                 "You were skipped",
-                Some("Your turn passed. Talk to your manager if you still need to bid.".into()),
+                Some("Your turn passed, but you can still bid on the days that are left.".into()),
             )
         }
         _ => {}
     }
-    match detail.round.status.as_str() {
-        "draft" => return banner("draft", "info", "Not open yet", Some("Your manager hasn't opened this round.".into())),
-        "closed" => return banner("closed", "info", "Round closed", None),
-        _ => {}
+    // A late bid carries on after the round closes.
+    if !late {
+        match detail.round.status.as_str() {
+            "draft" => return banner("draft", "info", "Not open yet", Some("Your manager hasn't opened this round.".into())),
+            "closed" => return banner("closed", "info", "Round closed", None),
+            _ => {}
+        }
     }
+    let up = detail.round.current_staff_id == Some(entry.staff.id);
+    let my_clock = if up { time_left(&detail.round, now) } else { None };
+    let with_clock = |text: String| match &my_clock {
+        Some(t) => format!("{text} {t} left before you're skipped."),
+        None => text,
+    };
     match entry.state.as_str() {
         "current" => banner(
             "up",
             "action",
             "You're up",
-            Some(format!("Pick up to {}, then submit.", plural(entry.staff.allotment_days, "day"))),
+            Some(with_clock(format!("Pick up to {}, then submit.", plural(entry.staff.allotment_days, "day")))),
         ),
         "returned" => {
             let note = entry.bid.as_ref().and_then(|b| b.note.clone()).filter(|n| !n.is_empty());
@@ -100,52 +176,69 @@ fn banner_for(detail: &RoundDetail, index: usize) -> Banner {
                 Some(n) => format!("\u{201c}{n}\u{201d} Adjust your days and submit again."),
                 None => "Adjust your days and submit again.".into(),
             };
-            banner("returned", "warning", "Returned by your manager", Some(body))
+            banner("returned", "warning", "Returned by your manager", Some(with_clock(body)))
         }
         "pending_approval" => {
             banner("pending", "info", "Waiting on manager", Some(format!("You asked for {}.", plural(days, "day"))))
         }
         _ => {
-            let ahead = detail.queue[..index].iter().filter(|e| unfinished(&e.state)).count() as i64;
+            let ahead = detail.queue[..index].iter().filter(|e| unfinished(e)).count() as i64;
             let who = detail.queue.iter().find(|e| Some(e.staff.id) == detail.round.current_staff_id);
             let title = match ahead {
                 0 => "You're next".to_string(),
                 1 => "1 person ahead of you".to_string(),
                 n => format!("{n} people ahead of you"),
             };
-            banner("waiting", "info", title, who.map(|w| format!("{} is up now.", w.staff.name)))
+            let body = who.map(|w| match time_left(&detail.round, now) {
+                Some(t) => format!("{} is up now, with {t} left.", w.staff.name),
+                None => format!("{} is up now.", w.staff.name),
+            });
+            banner("waiting", "info", title, body)
         }
     }
 }
 
-fn manager_panel(detail: &RoundDetail) -> ManagerPanel {
+fn review(entry: &QueueEntry, bid: &Bid) -> Review {
+    let asked = format!("{} asked for {}", entry.staff.name, plural(bid.dates.len() as i64, "day"));
+    Review {
+        bid_id: bid.id,
+        staff_name: entry.staff.name.clone(),
+        title: if bid.late { format!("{asked} after being skipped") } else { asked },
+        dates: bid.dates.clone(),
+        date_ranges: bid.date_ranges.clone(),
+        submitted_at: bid.submitted_at.clone(),
+        late: bid.late,
+    }
+}
+
+fn manager_panel(detail: &RoundDetail, now: DateTime<Utc>) -> ManagerPanel {
     let queue = &detail.queue;
-    let mut panel = ManagerPanel { message: None, can_open: false, review: None, skip_staff_name: None };
-    match detail.round.status.as_str() {
-        "draft" => {
-            panel.can_open = !queue.is_empty();
-            panel.message = Some(format!(
-                "{} in the queue. Opening the round puts the most senior person up first.",
-                plural(queue.len() as i64, "person")
-            ));
-            return panel;
-        }
-        "closed" => {
-            panel.message = Some("This round is closed.".into());
-            return panel;
-        }
-        _ => {}
+    let mut panel =
+        ManagerPanel { message: None, can_open: false, review: None, reviews: Vec::new(), skip_staff_name: None };
+    if detail.round.status == "draft" {
+        panel.can_open = !queue.is_empty();
+        panel.message = Some(format!(
+            "{} in the queue. Opening the round puts the most senior person up first.",
+            plural(queue.len() as i64, "person")
+        ));
+        return panel;
     }
 
-    let pending = queue.iter().find(|e| e.state == "pending_approval").and_then(|e| e.bid.as_ref().map(|b| (e, b)));
-    if let Some((entry, bid)) = pending {
-        panel.review = Some(Review {
-            bid_id: bid.id,
-            staff_name: entry.staff.name.clone(),
-            title: format!("{} asked for {}", entry.staff.name, plural(bid.dates.len() as i64, "day")),
-            dates: bid.dates.clone(),
-            date_ranges: bid.date_ranges.clone(),
-            submitted_at: bid.submitted_at.clone(),
+    // The bid on turn first (it holds up the queue), then late bids oldest first.
+    let mut waiting: Vec<(&QueueEntry, &Bid)> = queue
+        .iter()
+        .filter(|e| e.state == "pending_approval")
+        .filter_map(|e| e.bid.as_ref().map(|b| (e, b)))
+        .collect();
+    waiting.sort_by_key(|(_, b)| (b.late, b.submitted_at.clone()));
+    panel.reviews = waiting.iter().map(|(e, b)| review(e, b)).collect();
+    panel.review = panel.reviews.first().cloned();
+
+    if detail.round.status == "closed" {
+        panel.message = Some(match panel.reviews.len() {
+            0 => "This round is closed.".to_string(),
+            1 => "This round is closed. A late bid is waiting on you.".to_string(),
+            n => format!("This round is closed. {n} late bids are waiting on you."),
         });
         return panel;
     }
@@ -154,14 +247,19 @@ fn manager_panel(detail: &RoundDetail) -> ManagerPanel {
     match current {
         Some(e) if e.state == "current" || e.state == "returned" => {
             panel.skip_staff_name = Some(e.staff.name.clone());
-            panel.message = Some(if e.state == "returned" {
+            let mut message = if e.state == "returned" {
                 format!("{} is revising a returned bid.", e.staff.name)
             } else {
                 format!("{} is up and hasn't submitted yet.", e.staff.name)
-            });
+            };
+            if let Some(t) = time_left(&detail.round, now) {
+                message.push_str(&format!(" {t} left before they're skipped."));
+            }
+            panel.message = Some(message);
         }
+        _ if !panel.reviews.is_empty() => {}
         _ => {
-            let left = queue.iter().any(|e| unfinished(&e.state));
+            let left = queue.iter().any(unfinished);
             panel.message =
                 Some(if left { "Nothing waiting on you right now." } else { "Everyone has had their turn." }.into());
         }
@@ -171,15 +269,23 @@ fn manager_panel(detail: &RoundDetail) -> ManagerPanel {
 
 /// Fill in everything that depends on who is looking, and hide what they
 /// should not see: staff get other people's day counts, not their dates or
-/// return notes. A manager sees everything.
-pub fn decorate(mut detail: RoundDetail, viewer: &Staff) -> RoundDetail {
+/// return notes, unless the round shows names, when they also get dates and
+/// who is off each day. Return notes stay private either way. A manager sees
+/// everything.
+pub fn decorate(detail: RoundDetail, viewer: &Staff) -> RoundDetail {
+    decorate_at(detail, viewer, Utc::now())
+}
+
+/// `decorate` with the time fixed, so wording about time left can be tested.
+pub fn decorate_at(mut detail: RoundDetail, viewer: &Staff, now: DateTime<Utc>) -> RoundDetail {
     let is_manager = viewer.is_manager();
+    let show_names = detail.round.show_names;
     let my_index = detail.queue.iter().position(|e| e.staff.id == viewer.id);
 
     let mut me = Viewer {
         staff_id: viewer.id,
         is_manager,
-        banner: my_index.map(|i| banner_for(&detail, i)),
+        banner: my_index.map(|i| banner_for(&detail, i, now)),
         can_bid: false,
         allotment_days: viewer.allotment_days,
         prefill_dates: Vec::new(),
@@ -187,12 +293,16 @@ pub fn decorate(mut detail: RoundDetail, viewer: &Staff) -> RoundDetail {
         approved_ranges: Vec::new(),
         pending_bid_id: None,
         pending_ranges: Vec::new(),
+        late_bid: false,
     };
 
     if let Some(entry) = my_index.map(|i| &detail.queue[i]) {
-        me.can_bid = detail.round.status == "open"
+        let on_turn = detail.round.status == "open"
             && detail.round.current_staff_id == Some(viewer.id)
             && matches!(entry.state.as_str(), "current" | "returned");
+        let late = detail.round.status != "draft" && entry.bid.as_ref().is_some_and(may_bid_late);
+        me.can_bid = on_turn || late;
+        me.late_bid = late && !on_turn;
         if let Some(bid) = &entry.bid {
             if bid.status == "approved" {
                 me.approved_dates = bid.dates.clone();
@@ -211,27 +321,43 @@ pub fn decorate(mut detail: RoundDetail, viewer: &Staff) -> RoundDetail {
         }
     }
 
-    let manager = is_manager.then(|| manager_panel(&detail));
+    let manager = is_manager.then(|| manager_panel(&detail, now));
 
     for entry in &mut detail.queue {
         let you = entry.staff.id == viewer.id;
         let may_see = is_manager || you;
+        // Approved and pending bids are days off; returned and withdrawn picks are not.
+        let days_off = matches!(entry.state.as_str(), "approved" | "pending_approval");
+        let late = is_late(entry);
         entry.is_you = you;
         entry.detail = match &entry.bid {
-            // Only the manager gets dates and notes in the queue. Your own are already
-            // shown once above it (banner and "your days" box), so your row stays short.
-            Some(bid) if matches!(entry.state.as_str(), "approved" | "pending_approval") => {
-                if is_manager { bid.date_ranges.join(", ") } else { plural(bid.dates.len() as i64, "day") }
+            // Your own dates are already shown once above the queue (banner and
+            // "your days" box), so your row stays short.
+            Some(bid) if days_off => {
+                let text = if is_manager || (show_names && !you) {
+                    bid.date_ranges.join(", ")
+                } else {
+                    plural(bid.dates.len() as i64, "day")
+                };
+                if late { format!("{text} (late bid)") } else { text }
             }
             Some(Bid { note: Some(note), .. }) if entry.state == "returned" && is_manager => format!("Note: {note}"),
             _ => format!("{} allotted", plural(entry.staff.allotment_days, "day")),
         };
         if !may_see {
             if let Some(bid) = &mut entry.bid {
-                bid.dates.clear();
-                bid.date_ranges.clear();
+                if !(show_names && days_off) {
+                    bid.dates.clear();
+                    bid.date_ranges.clear();
+                }
                 bid.note = None;
             }
+        }
+    }
+
+    if !(is_manager || show_names) {
+        for day in &mut detail.calendar {
+            day.names.clear();
         }
     }
 
@@ -350,5 +476,172 @@ mod tests {
         assert_eq!(v.banner.unwrap().kind, "approved");
         assert_eq!(view(people[1]).viewer.unwrap().banner.unwrap().title, "You're up");
         assert_eq!(view(people[2]).viewer.unwrap().banner.unwrap().title, "1 person ahead of you");
+    }
+
+    fn new_round(conn: &rusqlite::Connection, extra: serde_json::Value) -> i64 {
+        let mut body = serde_json::json!({ "name": "Test", "year": 2027, "max_off_per_day": 2 });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        bidding::create_round(conn, serde_json::from_value(body).unwrap()).unwrap().id
+    }
+
+    #[test]
+    fn names_are_shown_only_when_the_round_says_so() {
+        for show_names in [false, true] {
+            let conn = db::open_in_memory().unwrap();
+            let staff = bidding::list_staff(&conn).unwrap();
+            let manager = staff.iter().find(|s| s.is_manager()).unwrap();
+            let people: Vec<_> = staff.iter().filter(|s| !s.is_manager()).collect();
+            let round = new_round(&conn, serde_json::json!({ "show_names": show_names }));
+            bidding::open_round(&conn, round).unwrap();
+            let bid = bidding::submit_bid(&conn, round, people[0], dates(&["2027-07-05", "2027-07-06"])).unwrap();
+            bidding::return_bid(&conn, bid.id, Some("Too long".into())).unwrap();
+            let bid = bidding::submit_bid(&conn, round, people[0], dates(&["2027-07-05", "2027-07-06"])).unwrap();
+            let view = |who: &Staff| decorate(bidding::round_detail(&conn, round).unwrap(), who);
+
+            let peer = view(people[1]);
+            let row = &peer.queue[0];
+            let day = peer.calendar.iter().find(|c| c.date == "2027-07-05").unwrap();
+            if show_names {
+                assert_eq!(row.detail, "Mon Jul 5 – Tue Jul 6");
+                assert_eq!(row.bid.as_ref().unwrap().dates, dates(&["2027-07-05", "2027-07-06"]));
+                assert_eq!(day.names, vec![people[0].name.clone()]);
+            } else {
+                assert_eq!(row.detail, "2 days");
+                assert!(row.bid.as_ref().unwrap().dates.is_empty());
+                assert!(day.names.is_empty());
+            }
+            assert_eq!(day.count, 1);
+            // Your own row stays short either way; the manager always gets names.
+            assert_eq!(view(people[0]).queue[0].detail, "2 days");
+            assert_eq!(view(manager).calendar[0].names, vec![people[0].name.clone()]);
+
+            // Return notes stay with the owner and the manager in both modes.
+            bidding::return_bid(&conn, bid.id, Some("Pick August".into())).unwrap();
+            let peer = view(people[1]);
+            let b = peer.queue[0].bid.as_ref().unwrap();
+            assert!(b.note.is_none());
+            assert!(b.dates.is_empty(), "returned picks are not days off, so they stay private");
+            assert_eq!(view(people[0]).queue[0].bid.as_ref().unwrap().note.as_deref(), Some("Pick August"));
+        }
+    }
+
+    #[test]
+    fn skipped_people_are_told_they_can_still_bid() {
+        let conn = db::open_in_memory().unwrap();
+        let staff = bidding::list_staff(&conn).unwrap();
+        let manager = staff.iter().find(|s| s.is_manager()).unwrap();
+        let people: Vec<_> = staff.iter().filter(|s| !s.is_manager()).collect();
+        let round = bidding::list_rounds(&conn).unwrap()[0].id;
+        let view = |who: &Staff| decorate(bidding::round_detail(&conn, round).unwrap(), who);
+        bidding::open_round(&conn, round).unwrap();
+        bidding::skip_current(&conn, round).unwrap();
+
+        let v = view(people[0]).viewer.unwrap();
+        assert!(v.can_bid && v.late_bid);
+        let b = v.banner.unwrap();
+        assert_eq!((b.kind.as_str(), b.tone.as_str(), b.title.as_str()), ("skipped", "action", "You were skipped"));
+        assert_eq!(b.body.unwrap(), "Your turn passed, but you can still bid on the days that are left.");
+        let up = view(people[1]).viewer.unwrap();
+        assert!(up.can_bid && !up.late_bid);
+
+        // A late bid and an on-turn bid both wait; the on-turn one comes first.
+        let late = bidding::submit_bid(&conn, round, people[0], dates(&["2027-07-05"])).unwrap();
+        let on_turn = bidding::submit_bid(&conn, round, people[1], dates(&["2027-08-02"])).unwrap();
+        let m = view(manager).manager.unwrap();
+        assert_eq!(m.reviews.iter().map(|r| (r.bid_id, r.late)).collect::<Vec<_>>(), vec![(on_turn.id, false), (late.id, true)]);
+        assert_eq!(m.review.unwrap().bid_id, on_turn.id);
+        assert_eq!(m.reviews[1].title, format!("{} asked for 1 day after being skipped", people[0].name));
+        assert_eq!(view(people[2]).queue[0].detail, "1 day (late bid)");
+        // Someone bidding late isn't "ahead" of anyone: only the person on turn is.
+        assert_eq!(view(people[2]).viewer.unwrap().banner.unwrap().title, "1 person ahead of you");
+
+        // Withdrawn: skipped again, picks kept to start from.
+        let v = decorate(bidding::withdraw_bid(&conn, late.id, people[0]).unwrap(), people[0]).viewer.unwrap();
+        assert!(v.can_bid && v.late_bid);
+        assert_eq!(v.prefill_dates, dates(&["2027-07-05"]));
+        assert_eq!(v.banner.unwrap().kind, "skipped");
+
+        // In a closed round too.
+        bidding::approve_bid(&conn, on_turn.id).unwrap();
+        let mut d = bidding::round_detail(&conn, round).unwrap();
+        while d.round.status == "open" {
+            d = bidding::skip_current(&conn, round).unwrap();
+        }
+        assert!(view(people[0]).viewer.unwrap().can_bid);
+        assert_eq!(view(people[1]).viewer.unwrap().banner.unwrap().kind, "approved");
+        let late = bidding::submit_bid(&conn, round, people[0], dates(&["2027-07-05"])).unwrap();
+        assert_eq!(view(people[0]).viewer.unwrap().banner.unwrap().title, "Waiting on manager");
+        let m = view(manager).manager.unwrap();
+        assert_eq!(m.message.as_deref(), Some("This round is closed. A late bid is waiting on you."));
+        assert_eq!(m.review.unwrap().bid_id, late.id);
+    }
+
+    #[test]
+    fn time_left_is_in_words() {
+        assert_eq!(duration_words(30), "less than a minute");
+        assert_eq!(duration_words(60 * 45), "45 minutes");
+        assert_eq!(duration_words(3600 * 5 + 60 * 20), "5 hours 20 minutes");
+        assert_eq!(duration_words(3600 * 2), "2 hours");
+        assert_eq!(duration_words(86_400 + 3600 * 3 + 59), "1 day 3 hours");
+        assert_eq!(duration_words(86_400 * 2), "2 days");
+
+        let conn = db::open_in_memory().unwrap();
+        let staff = bidding::list_staff(&conn).unwrap();
+        let manager = staff.iter().find(|s| s.is_manager()).unwrap();
+        let people: Vec<_> = staff.iter().filter(|s| !s.is_manager()).collect();
+        let round = new_round(&conn, serde_json::json!({ "turn_hours": 48 }));
+        bidding::open_round(&conn, round).unwrap();
+        let detail = bidding::round_detail(&conn, round).unwrap();
+        let due = bidding::parse_stamp(detail.round.turn_deadline_at.as_deref().unwrap()).unwrap();
+        let at = due - chrono::Duration::hours(27);
+
+        let fresh = decorate_at(detail.clone(), people[0], due - chrono::Duration::seconds(47 * 3600 + 59 * 60 + 50));
+        assert!(fresh.viewer.unwrap().banner.unwrap().body.unwrap().ends_with(" 2 days left before you're skipped."));
+        let up = decorate_at(detail.clone(), people[0], at).viewer.unwrap().banner.unwrap();
+        assert_eq!(up.body.unwrap(), "Pick up to 20 days, then submit. 1 day 3 hours left before you're skipped.");
+        let next = decorate_at(detail.clone(), people[1], at).viewer.unwrap().banner.unwrap();
+        assert_eq!(next.body.unwrap(), format!("{} is up now, with 1 day 3 hours left.", people[0].name));
+        let m = decorate_at(detail, manager, at).manager.unwrap();
+        assert_eq!(
+            m.message.unwrap(),
+            format!("{} is up and hasn't submitted yet. 1 day 3 hours left before they're skipped.", people[0].name)
+        );
+    }
+
+    #[test]
+    fn rules_read_plainly() {
+        let conn = db::open_in_memory().unwrap();
+        let plain = bidding::list_rounds(&conn).unwrap()[0].clone();
+        assert_eq!(
+            plain.rules,
+            vec![
+                "Up to 2 people off each day",
+                "Your manager approves each bid",
+                "Only the manager can see who is off each day",
+                "If you are skipped, you can still bid later on the days that are left",
+            ]
+        );
+        let id = new_round(
+            &conn,
+            serde_json::json!({
+                "approval": "auto", "show_names": true, "turn_hours": 48,
+                "exceptions": [
+                    { "start_date": "2027-12-24", "end_date": "2027-12-26", "max_off": 0, "label": "Holiday" },
+                    { "start_date": "2027-07-04", "end_date": "2027-07-04", "max_off": 1 },
+                ]
+            }),
+        );
+        assert_eq!(
+            bidding::get_round(&conn, id).unwrap().rules,
+            vec![
+                "Up to 2 people off each day",
+                "1 person off Jul 4",
+                "Nobody off Dec 24 – Dec 26 (Holiday)",
+                "Bids are approved automatically",
+                "48 hours per turn",
+                "Everyone can see who is off each day",
+                "If you are skipped, you can still bid later on the days that are left",
+            ]
+        );
     }
 }

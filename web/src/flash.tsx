@@ -47,8 +47,34 @@ export function FlashProvider({ children }: { children: ReactNode }) {
 }
 
 function FlashBar({ flash, onClose }: { flash: Flash | null; onClose: () => void }) {
+  // A manual popover sits in the top layer, so a message (say, a server error) shows above an
+  // open sheet or alert too. Showing it again moves it above anything opened since.
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof el.showPopover !== "function") return;
+    try {
+      if (el.matches(":popover-open")) el.hidePopover();
+      if (flash) el.showPopover();
+    } catch { /* popover unsupported: the region still shows, under any open sheet */ }
+  }, [flash]);
+
+  // Over an open sheet or alert the message can be read but not pressed (everything outside a
+  // modal is inert), so there it goes away on the next tap or after a while.
+  useEffect(() => {
+    if (!flash || !document.querySelector("dialog[open]")) return;
+    const timer = window.setTimeout(onClose, 8000);
+    document.addEventListener("pointerdown", onClose, true);
+    document.addEventListener("keydown", onClose, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerdown", onClose, true);
+      document.removeEventListener("keydown", onClose, true);
+    };
+  }, [flash, onClose]);
+
   return (
-    <div className="flash-region" role="status" aria-live="polite">
+    <div ref={ref} popover="manual" className="flash-region" role="status" aria-live="polite">
       {flash && (
         <div className={`flash flash-${flash.kind}`}>
           <span>{flash.text}</span>

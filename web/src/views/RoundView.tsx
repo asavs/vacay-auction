@@ -1,7 +1,7 @@
 // Round detail: one screen for both roles.
 //   - Anyone in the queue: status banner, bid calendar on their turn, approved days afterwards.
-//   - Managers: open / approve / return (with note) / skip.
-//   - Everyone: the queue in seniority order.
+//   - Managers: edit a draft's settings, open / approve / return (with note) / skip.
+//   - Everyone: the queue in seniority order and the round's rules.
 // The backend decides the wording and what each person may do (see `viewer` and `manager`
 // on RoundDetail); this file draws it and keeps only the in-progress day selection.
 // Polls GET /api/rounds/{id} every few seconds; state only changes when the data does.
@@ -14,7 +14,8 @@ import { Confirm, type ConfirmRequest } from "../components/Confirm";
 import { Icon } from "../components/Icon";
 import { Sheet } from "../components/Sheet";
 import { BackButton, IconButton, Toolbar } from "../components/Toolbar";
-import { plural } from "../format";
+import { formatLongDate, plural } from "../format";
+import { RoundSettingsSheet } from "../components/RoundSettingsSheet";
 import type { Banner, CalendarDay, IsoDate, ManagerPanel as ManagerInfo, QueueEntry, Review, Round, RoundDetail, Viewer } from "../types";
 
 const POLL_MS = 5000;
@@ -30,6 +31,7 @@ export function RoundView({ roundId }: { roundId: number }) {
   const [detail, setDetail] = useState<RoundDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [dayInfo, setDayInfo] = useState<CalendarDay | null>(null);
   const busyRef = useRef(false);
   const lastJson = useRef("");
 
@@ -111,7 +113,7 @@ export function RoundView({ roundId }: { roundId: number }) {
 
   const { round, queue, calendar, viewer, manager } = detail;
   // Exactly one calendar on screen: the bid picker, else the manager's review, else a collapsible one.
-  const showsOtherCalendar = viewer.can_bid || !!manager?.review;
+  const showsOtherCalendar = viewer.can_bid || (manager?.reviews.length ?? 0) > 0;
 
   return (
     <>
@@ -123,7 +125,10 @@ export function RoundView({ roundId }: { roundId: number }) {
 
       {viewer.banner && <BannerView banner={viewer.banner} />}
 
-      {manager && <ManagerPanel round={round} info={manager} calendar={calendar} busy={busy} act={act} />}
+      {manager && (
+        <ManagerPanel round={round} info={manager} calendar={calendar} busy={busy} act={act}
+          onDayInfo={setDayInfo} reload={load} />
+      )}
 
       {viewer.can_bid && <BidPanel round={round} viewer={viewer} calendar={calendar} busy={busy} act={act} />}
 
@@ -151,19 +156,50 @@ export function RoundView({ roundId }: { roundId: number }) {
 
       <QueueSection queue={queue} />
 
+      <section className="group">
+        <h3>Rules</h3>
+        <ul className="rule-list">
+          {round.rules.map((r) => <li key={r}>{r}</li>)}
+        </ul>
+      </section>
+
       {!showsOtherCalendar && round.status !== "draft" && (
         <details className="group">
-          <summary><strong>Unit calendar</strong><span className="muted small"> · who's off when</span></summary>
+          <summary><strong>Unit calendar</strong></summary>
+          <NamesHint calendar={calendar} />
           <Calendar
             year={round.year}
             days={calendar}
-            maxOffPerDay={round.max_off_per_day}
             highlight={new Set(viewer.approved_dates)}
             highlightLabel="Your days"
+            onDayInfo={setDayInfo}
           />
         </details>
       )}
+
+      <DaySheet day={dayInfo} onClose={() => setDayInfo(null)} />
     </>
+  );
+}
+
+/** Shown above a read-only calendar when some of its days can be opened to see who is off. */
+function NamesHint({ calendar }: { calendar: CalendarDay[] }) {
+  if (!calendar.some((d) => d.names.length > 0)) return null;
+  return <p className="muted small">Tap a day to see who's off.</p>;
+}
+
+function DaySheet({ day, onClose }: { day: CalendarDay | null; onClose: () => void }) {
+  return (
+    <Sheet title={day ? formatLongDate(day.date) : ""} open={!!day} onClose={onClose}>
+      {day && (
+        <>
+          <h2 className="section-head">Who's off</h2>
+          <ul className="list plain-list">
+            {day.names.map((n) => <li key={n} className="list-item">{n}</li>)}
+          </ul>
+        </>
+      )}
+    </Sheet>
   );
 }
 
@@ -229,6 +265,11 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
     // No "are you sure": a submitted bid can be taken back until the manager decides.
     void act(async () => {
       const bid = await api.submitBid(round.id, dates);
+      // In a round that approves automatically the bid comes back approved: nothing to take back.
+      if (bid.status === "approved") {
+        showMessage("Your days are approved.", "success");
+        return;
+      }
       showMessage(`Sent ${plural(dates.length, "day")} to your manager.`, "success", {
         label: "Undo",
         run: () => void act(() => api.withdrawBid(bid.id), "Bid withdrawn. Your days are still selected."),
@@ -244,7 +285,6 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
         <Calendar
           year={round.year}
           days={calendar}
-          maxOffPerDay={round.max_off_per_day}
           selected={picks}
           onToggle={toggle}
         />
@@ -264,12 +304,16 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
 
 // ---------- manager ----------
 
-function ManagerPanel({ round, info, calendar, busy, act }: {
+function ManagerPanel({ round, info, calendar, busy, act, onDayInfo, reload }: {
   round: Round; info: ManagerInfo; calendar: CalendarDay[]; busy: boolean; act: Act;
+  onDayInfo: (day: CalendarDay) => void; reload: () => Promise<void>;
 }) {
   const [returning, setReturning] = useState<Review | null>(null);
   const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
-  const { review, skip_staff_name: skipName } = info;
+  const [editing, setEditing] = useState(false);
+  const { reviews, skip_staff_name: skipName } = info;
+  const isDraft = round.status === "draft";
+  const requested = useMemo(() => new Set(reviews.flatMap((r) => r.dates)), [reviews]);
 
   return (
     <>
@@ -277,20 +321,28 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
       <h3>Manager</h3>
       {info.message && <p className="muted">{info.message}</p>}
 
-      {info.can_open && (
-        <button type="button" className="btn btn-primary" disabled={busy}
-          onClick={() => setConfirming({
-            title: "Open this round for bidding?",
-            message: "The most senior person will be up first. An open round can't be moved back to draft.",
-            confirmLabel: "Open round",
-            run: () => void act(() => api.openRound(round.id), "Round opened."),
-          })}>
-          Open round
-        </button>
+      {(info.can_open || isDraft) && (
+        <div className="row">
+          {info.can_open && (
+            <button type="button" className="btn btn-primary" disabled={busy}
+              onClick={() => setConfirming({
+                title: "Open this round for bidding?",
+                message: "The most senior person will be up first. An open round can't be moved back to draft.",
+                confirmLabel: "Open round",
+                run: () => void act(() => api.openRound(round.id), "Round opened."),
+              })}>
+              Open round
+            </button>
+          )}
+          {isDraft && (
+            <button type="button" className="btn" disabled={busy} onClick={() => setEditing(true)}>Edit settings</button>
+          )}
+        </div>
       )}
 
-      {review && (
-        <>
+      {/* Every bid waiting on the manager: the one holding up the queue first, then late ones. */}
+      {reviews.map((review) => (
+        <div key={review.bid_id} className="review">
           <p className="review-title">{review.title}</p>
           <DateList ranges={review.date_ranges} />
           <div className="row">
@@ -300,25 +352,30 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setReturning(review)}>Return…</button>
           </div>
-          {/* Folded away by default so the queue stays in reach; twelve months is a long scroll. */}
-          <details>
-            <summary><strong>Show on the calendar</strong><span className="muted small"> · with who else is off</span></summary>
-            <Calendar
-              year={round.year}
-              days={calendar}
-              maxOffPerDay={round.max_off_per_day}
-              highlight={new Set(review.dates)}
-              highlightLabel="Requested"
-            />
-          </details>
-        </>
+        </div>
+      ))}
+
+      {reviews.length > 0 && (
+        // Folded away by default so the queue stays in reach; twelve months is a long scroll.
+        // One calendar for all waiting bids: every requested day is outlined.
+        <details>
+          <summary><strong>Show on the calendar</strong></summary>
+          <NamesHint calendar={calendar} />
+          <Calendar
+            year={round.year}
+            days={calendar}
+            highlight={requested}
+            highlightLabel="Requested"
+            onDayInfo={onDayInfo}
+          />
+        </details>
       )}
 
       {skipName && (
         <button type="button" className="btn btn-danger" disabled={busy}
           onClick={() => setConfirming({
             title: `Skip ${skipName}?`,
-            message: "The next person in seniority order will be up. They can't bid later in this round.",
+            message: "The next person in seniority order will be up. They can still bid later on the days that are left.",
             confirmLabel: "Skip",
             destructive: true,
             run: () => void act(() => api.skipCurrent(round.id), `Skipped ${skipName}.`),
@@ -335,6 +392,9 @@ function ManagerPanel({ round, info, calendar, busy, act }: {
           setReturning(null);
           return d;
         }, `Returned to ${r.staff_name}.`)} />
+      {isDraft && (
+        <RoundSettingsSheet open={editing} round={round} onClose={() => setEditing(false)} onSaved={() => void reload()} />
+      )}
     </>
   );
 }

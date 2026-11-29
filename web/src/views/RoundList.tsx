@@ -3,11 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { CalendarFeed } from "../components/CalendarFeed";
-import { Field } from "../components/Field";
 import { Icon } from "../components/Icon";
-import { Sheet } from "../components/Sheet";
+import { RoundSettingsSheet } from "../components/RoundSettingsSheet";
 import { IconButton, Toolbar } from "../components/Toolbar";
-import { useFlash } from "../flash";
 import { navigate } from "../nav";
 import type { Round, Staff } from "../types";
 
@@ -92,51 +90,11 @@ export function RoundList({ me, onSwitchUser }: { me: Staff; onSwitchUser: () =>
 
       <CalendarFeed me={me} />
 
-      {isManager && <CreateRoundSheet open={creating} onClose={() => setCreating(false)} />}
+      {isManager && (
+        <RoundSettingsSheet open={creating} onClose={() => setCreating(false)}
+          onSaved={(round) => navigate(`#/rounds/${round.id}`)} />
+      )}
     </>
-  );
-}
-
-function CreateRoundSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { showMessage, showError } = useFlash();
-  const nextYear = new Date().getFullYear() + 1;
-  const [name, setName] = useState("");
-  const [year, setYear] = useState(String(nextYear));
-  const [maxOff, setMaxOff] = useState("2");
-  const [busy, setBusy] = useState(false);
-
-  const create = async () => {
-    setBusy(true);
-    try {
-      const round = await api.createRound({
-        name: name.trim() || `${year} vacation bid`,
-        year: parseInt(year, 10),
-        max_off_per_day: parseInt(maxOff, 10),
-      });
-      showMessage(`Created "${round.name}".`, "success");
-      onClose();
-      navigate(`#/rounds/${round.id}`);
-    } catch (err) {
-      showError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Sheet title="New round" open={open} onClose={onClose} confirmLabel="Create" onConfirm={create} confirmDisabled={busy}>
-      <div className="list form-list">
-        <Field label="Name">
-          <input autoComplete="off" placeholder={`${year} vacation bid`} value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Year">
-          <input type="number" required min={2000} max={2100} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
-        </Field>
-        <Field label="Most people off per day">
-          <input type="number" required min={1} inputMode="numeric" value={maxOff} onChange={(e) => setMaxOff(e.target.value)} />
-        </Field>
-      </div>
-    </Sheet>
   );
 }
 

@@ -1,4 +1,5 @@
 // Full-year calendar of month grids. Read-only unless `onToggle` is given.
+// When read-only, a day with `names` can be opened with `onDayInfo` to show who is off.
 
 import { memo, useMemo } from "react";
 import type { CalendarDay, IsoDate } from "../types";
@@ -7,11 +8,12 @@ import { MONTHS, WEEKDAYS_SHORT, formatDate, isoDate } from "../format";
 interface Props {
   year: number;
   days: CalendarDay[];
-  maxOffPerDay?: number;
   selected?: ReadonlySet<IsoDate>;
   onToggle?: (date: IsoDate) => void;
   highlight?: ReadonlySet<IsoDate>;
   highlightLabel?: string;
+  /** Read-only calendars only: called when a day that lists names is clicked. */
+  onDayInfo?: (day: CalendarDay) => void;
 }
 
 const EMPTY: ReadonlySet<IsoDate> = new Set();
@@ -19,19 +21,23 @@ const EMPTY: ReadonlySet<IsoDate> = new Set();
 export const Calendar = memo(function Calendar({
   year,
   days,
-  maxOffPerDay,
   selected = EMPTY,
   onToggle,
   highlight = EMPTY,
   highlightLabel = "Highlighted",
+  onDayInfo,
 }: Props) {
   const byDate = useMemo(() => new Map(days.map((d) => [d.date, d])), [days]);
   const months = useMemo(() => buildMonths(year), [year]);
   const selectable = !!onToggle;
+  const anyBlocked = useMemo(() => days.some((d) => d.blocked), [days]);
 
   const label = (iso: IsoDate, info: CalendarDay | undefined) => {
     const parts = [formatDate(iso)];
-    if (info) parts.push(info.full ? "full" : `${info.count}${maxOffPerDay ? ` of ${maxOffPerDay}` : ""} off`);
+    if (info?.blocked) parts.push("not available");
+    else if (info?.full) parts.push("full");
+    else if (info && info.count > 0) parts.push(`${info.count} of ${info.limit} off`);
+    if (info && info.names.length > 0) parts.push(info.names.join(", "));
     if (highlight.has(iso)) parts.push(highlightLabel.toLowerCase());
     if (selected.has(iso)) parts.push("selected");
     return parts.join(", ");
@@ -44,6 +50,7 @@ export const Calendar = memo(function Calendar({
         {highlight.size > 0 && <span><i className="sw sw-highlight" />{highlightLabel}</span>}
         <span><i className="sw sw-count" />Partly taken (count)</span>
         <span><i className="sw sw-full" />Full</span>
+        {anyBlocked && <span><i className="sw sw-blocked" />Not available</span>}
       </div>
       <div className="cal-months">
         {months.map(({ month, lead, dates }) => (
@@ -57,18 +64,20 @@ export const Calendar = memo(function Calendar({
               {dates.map((iso, i) => {
                 const info = byDate.get(iso);
                 const isSel = selected.has(iso);
+                const isBlocked = !!info?.blocked;
                 const isFull = !!info?.full;
+                const hasNames = !!info && info.names.length > 0;
                 const cls = [
                   "cal-day",
                   isSel && "is-selected",
-                  isFull && "is-full",
-                  info && !isFull && "has-count",
+                  isBlocked ? "is-blocked" : isFull && "is-full",
+                  info && !isFull && info.count > 0 && "has-count",
                   highlight.has(iso) && "is-highlight",
                 ].filter(Boolean).join(" ");
                 const content = (
                   <>
                     <span className="cal-num">{i + 1}</span>
-                    <span className="cal-count">{info && !info.full ? info.count : ""}</span>
+                    <span className="cal-count">{info && !info.full && info.count > 0 ? info.count : ""}</span>
                   </>
                 );
                 return selectable ? (
@@ -78,10 +87,15 @@ export const Calendar = memo(function Calendar({
                     className={cls}
                     aria-label={label(iso, info)}
                     aria-pressed={isSel}
-                    // A full day stays clickable only when already selected, so it can be removed.
+                    // A full or blocked day stays clickable only when already selected, so it can be removed.
                     disabled={isFull && !isSel}
                     onClick={() => onToggle(iso)}
                   >
+                    {content}
+                  </button>
+                ) : onDayInfo && hasNames && info ? (
+                  <button key={iso} type="button" className={`${cls} has-names`} aria-label={label(iso, info)}
+                    aria-haspopup="dialog" onClick={() => onDayInfo(info)}>
                     {content}
                   </button>
                 ) : (

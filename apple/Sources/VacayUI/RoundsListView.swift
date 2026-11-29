@@ -76,52 +76,13 @@ struct RoundsListView: View {
             }
         }
         .sheet(isPresented: $showingCreate) {
-            CreateRoundSheet(model: model)
+            RoundSettingsSheet(title: "New round", saveLabel: "Create",
+                               form: RoundSettingsForm(year: Calendar(identifier: .gregorian).component(.year, from: .now) + 1)) { form in
+                try await model.create(form.newRound)
+            }
         }
     }
 }
 
 struct StaffRoute: Hashable {}
 
-struct CreateRoundSheet: View {
-    let model: RoundsViewModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var year = Calendar(identifier: .gregorian).component(.year, from: .now) + 1
-    @State private var maxOff = 2
-    @State private var isSaving = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Name", text: $name, prompt: Text("\(String(year)) vacation bid"))
-                Stepper("Year: \(String(year))", value: $year, in: 2000...2100)
-                Stepper("Most people off per day: \(maxOff)", value: $maxOff, in: 1...50)
-                if let error = model.errorMessage {
-                    ErrorText(message: error)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("New round")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        Task {
-                            isSaving = true
-                            let finalName = name.trimmingCharacters(in: .whitespaces).isEmpty
-                                ? "\(year) vacation bid" : name
-                            let created = await model.create(NewRound(name: finalName, year: year, maxOffPerDay: maxOff))
-                            isSaving = false
-                            if created != nil { dismiss() }
-                        }
-                    }
-                    .disabled(isSaving)
-                }
-            }
-        }
-        .frame(minWidth: 360, minHeight: 260)
-    }
-}

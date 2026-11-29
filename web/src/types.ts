@@ -23,6 +23,22 @@ export interface Round {
   summary: string; // e.g. "Up to 2 people off each day"
   max_off_per_day: number;
   current_staff_id: number | null;
+  approval: Approval;
+  show_names: boolean; // staff see who is off each day, not just how many
+  turn_hours: number | null; // null = no time limit
+  exceptions: DayLimit[]; // days with a different limit, by start date; never overlap
+  turn_deadline_at: string | null; // UTC; null while no clock runs
+  rules: string[]; // short sentences, listed as they are
+}
+
+export type Approval = "manager" | "auto";
+
+/** A different daily limit for a run of days. max_off 0 means nobody may be off. */
+export interface DayLimit {
+  start_date: IsoDate; // inclusive
+  end_date: IsoDate; // inclusive
+  max_off: number;
+  label?: string | null;
 }
 
 export type BidStatus = "pending" | "approved" | "returned" | "skipped";
@@ -37,6 +53,7 @@ export interface Bid {
   note: string | null;
   submitted_at: string | null;
   decided_at: string | null;
+  late: boolean; // sent after being skipped; never moves the queue
 }
 
 export type QueueState = "waiting" | "current" | "pending_approval" | "returned" | "approved" | "skipped";
@@ -53,13 +70,16 @@ export interface QueueEntry {
 export interface CalendarDay {
   date: IsoDate;
   count: number;
-  full: boolean;
+  full: boolean; // no more people can be off: count reached the limit, or the day is blocked
+  limit: number; // how many people may be off this day
+  blocked: boolean; // nobody may be off (limit 0)
+  names: string[]; // who is off, by seniority; empty unless this viewer may see names
 }
 
 export interface RoundDetail {
   round: Round;
   queue: QueueEntry[]; // ordered by seniority
-  calendar: CalendarDay[]; // only dates with count > 0
+  calendar: CalendarDay[]; // dates with count > 0, plus days whose limit differs from the default
   viewer: Viewer;
   manager: ManagerPanel | null; // managers only
 }
@@ -87,6 +107,7 @@ export interface Viewer {
   approved_ranges: string[];
   pending_bid_id: number | null; // set while your bid awaits approval; it can still be withdrawn
   pending_ranges: string[];
+  late_bid: boolean; // can_bid because you were skipped: the bid is late and won't move the queue
 }
 
 export interface Review {
@@ -96,12 +117,14 @@ export interface Review {
   dates: IsoDate[];
   date_ranges: string[];
   submitted_at: string | null;
+  late: boolean; // deciding it does not move the queue
 }
 
 export interface ManagerPanel {
   message: string | null;
   can_open: boolean;
-  review: Review | null;
+  review: Review | null; // same as reviews[0]
+  reviews: Review[]; // every bid waiting: the on-turn one first, then late bids oldest first
   skip_staff_name: string | null;
 }
 
@@ -118,4 +141,11 @@ export interface NewRound {
   name: string;
   year: number;
   max_off_per_day: number;
+  approval?: Approval; // defaults to "manager"
+  show_names?: boolean;
+  turn_hours?: number | null; // omitted or null: no time limit
+  exceptions?: DayLimit[];
 }
+
+/** Changes to a draft round. Omitted fields stay; `exceptions` replaces the list; `turn_hours: null` removes the limit. */
+export type RoundUpdate = Partial<NewRound>;
