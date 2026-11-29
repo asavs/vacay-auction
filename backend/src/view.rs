@@ -218,10 +218,12 @@ pub fn decorate(mut detail: RoundDetail, viewer: &Staff) -> RoundDetail {
         let may_see = is_manager || you;
         entry.is_you = you;
         entry.detail = match &entry.bid {
+            // Only the manager gets dates and notes in the queue. Your own are already
+            // shown once above it (banner and "your days" box), so your row stays short.
             Some(bid) if matches!(entry.state.as_str(), "approved" | "pending_approval") => {
-                if may_see { bid.date_ranges.join(", ") } else { plural(bid.dates.len() as i64, "day") }
+                if is_manager { bid.date_ranges.join(", ") } else { plural(bid.dates.len() as i64, "day") }
             }
-            Some(Bid { note: Some(note), .. }) if entry.state == "returned" && may_see => format!("Note: {note}"),
+            Some(Bid { note: Some(note), .. }) if entry.state == "returned" && is_manager => format!("Note: {note}"),
             _ => format!("{} allotted", plural(entry.staff.allotment_days, "day")),
         };
         if !may_see {
@@ -324,7 +326,11 @@ mod tests {
         let peer = view(people[1]);
         assert_eq!(peer.queue[0].detail, "2 days");
         assert!(peer.queue[0].bid.as_ref().unwrap().dates.is_empty());
-        assert_eq!(view(people[0]).queue[0].detail, "Mon Jul 5 – Tue Jul 6");
+        // Your own row is short too; the dates are in `viewer` for the box above the queue.
+        let own = view(people[0]);
+        assert_eq!(own.queue[0].detail, "2 days");
+        assert_eq!(own.viewer.unwrap().pending_ranges, vec!["Mon Jul 5 – Tue Jul 6"]);
+        assert_eq!(view(manager).queue[0].detail, "Mon Jul 5 – Tue Jul 6");
 
         // Returned: the note reaches its owner only, and the old picks come back.
         bidding::return_bid(&conn, bid.id, Some("July 5 is taken".into())).unwrap();

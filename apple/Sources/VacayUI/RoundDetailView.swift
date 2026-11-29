@@ -31,6 +31,14 @@ struct RoundDetailView: View {
                 if let viewer = model.detail?.viewer, let bidId = viewer.pendingBidId {
                     pendingPanel(bidId: bidId, ranges: viewer.pendingRanges)
                 }
+                if let ranges = model.detail?.viewer.approvedRanges, !ranges.isEmpty {
+                    GroupBox("Your approved days") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(ranges, id: \.self) { Text($0).font(.callout) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
                 queueSection
             }
             .padding()
