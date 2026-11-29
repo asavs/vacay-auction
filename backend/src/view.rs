@@ -27,6 +27,13 @@ pub fn status_label(status: &str) -> String {
     .to_string()
 }
 
+pub fn round_summary(max_off_per_day: i64) -> String {
+    match max_off_per_day {
+        1 => "1 person off each day".to_string(),
+        n => format!("Up to {n} people off each day"),
+    }
+}
+
 pub fn state_label(state: &str) -> String {
     match state {
         "waiting" => "Waiting",
@@ -248,6 +255,8 @@ mod tests {
         let people: Vec<_> = staff.iter().filter(|s| !s.is_manager()).collect();
         let round = bidding::list_rounds(&conn).unwrap()[0].id;
         let view = |who: &Staff| decorate(bidding::round_detail(&conn, round).unwrap(), who);
+
+        assert_eq!(bidding::list_rounds(&conn).unwrap()[0].summary, "Up to 2 people off each day");
 
         // Draft: staff wait, the manager can open.
         assert_eq!(view(people[0]).viewer.unwrap().banner.unwrap().kind, "draft");

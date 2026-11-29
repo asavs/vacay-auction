@@ -30,6 +30,8 @@ pub struct Round {
     pub status: String,
     /// Display text for `status`.
     pub status_label: String,
+    /// One plain sentence about the round's rule, e.g. "Up to 2 people off each day".
+    pub summary: String,
     pub max_off_per_day: i64,
     pub current_staff_id: Option<i64>,
 }

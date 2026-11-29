@@ -4,7 +4,7 @@ import XCTest
 final class ModelDecodingTests: XCTestCase {
     static let roundDetailJSON = """
     {
-      "round": { "id": 7, "name": "2027 vacation bid", "year": 2027, "status": "open", "status_label": "Open",
+      "round": { "id": 7, "name": "2027 vacation bid", "year": 2027, "status": "open", "status_label": "Open", "summary": "Up to 2 people off each day",
                  "max_off_per_day": 2, "current_staff_id": 2 },
       "queue": [
         { "staff": { "id": 1, "name": "Ann", "email": "ann@example.com", "seniority_rank": 1,
@@ -62,7 +62,7 @@ final class ModelDecodingTests: XCTestCase {
 
     func testDecodesPendingApprovalAndNullCurrent() throws {
         let json = """
-        [{ "id": 1, "name": "Draft", "year": 2027, "status": "draft", "status_label": "Draft", "max_off_per_day": 3, "current_staff_id": null }]
+        [{ "id": 1, "name": "Draft", "year": 2027, "status": "draft", "status_label": "Draft", "summary": "Up to 3 people off each day", "max_off_per_day": 3, "current_staff_id": null }]
         """
         let rounds = try APIClient.decoder().decode([Round].self, from: Data(json.utf8))
         XCTAssertNil(rounds[0].currentStaffId)

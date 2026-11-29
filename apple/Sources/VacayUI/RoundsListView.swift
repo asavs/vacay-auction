@@ -28,7 +28,7 @@ struct RoundsListView: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(round.name).font(.headline)
-                                Text("\(String(round.year)) · max \(round.maxOffPerDay) off per day")
+                                Text(round.summary)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -96,7 +96,7 @@ struct CreateRoundSheet: View {
             Form {
                 TextField("Name", text: $name, prompt: Text("\(String(year)) vacation bid"))
                 Stepper("Year: \(String(year))", value: $year, in: 2000...2100)
-                Stepper("Max off per day: \(maxOff)", value: $maxOff, in: 1...50)
+                Stepper("Most people off per day: \(maxOff)", value: $maxOff, in: 1...50)
                 if let error = model.errorMessage {
                     ErrorText(message: error)
                 }

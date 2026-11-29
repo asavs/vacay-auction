@@ -102,6 +102,7 @@ fn round_from_row(r: &Row) -> rusqlite::Result<Round> {
         year: r.get(2)?,
         status_label: view::status_label(&r.get::<_, String>(3)?),
         status: r.get(3)?,
+        summary: view::round_summary(r.get(4)?),
         max_off_per_day: r.get(4)?,
         current_staff_id: r.get(5)?,
     })

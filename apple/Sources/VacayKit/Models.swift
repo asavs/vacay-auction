@@ -42,12 +42,15 @@ public struct Round: Identifiable, Hashable, Codable, Sendable {
     public var status: RoundStatus
     /// Display text for `status`, worded by the backend.
     public var statusLabel: String
+    /// One plain sentence about the round's rule, worded by the backend.
+    public var summary: String
     public var maxOffPerDay: Int
     public var currentStaffId: Int?
 
-    public init(id: Int, name: String, year: Int, status: RoundStatus, statusLabel: String = "",
+    public init(id: Int, name: String, year: Int, status: RoundStatus, statusLabel: String = "", summary: String = "",
                 maxOffPerDay: Int, currentStaffId: Int?) {
         self.statusLabel = statusLabel
+        self.summary = summary
         self.id = id
         self.name = name
         self.year = year

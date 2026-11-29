@@ -20,6 +20,7 @@ export interface Round {
   year: number;
   status: RoundStatus;
   status_label: string;
+  summary: string; // e.g. "Up to 2 people off each day"
   max_off_per_day: number;
   current_staff_id: number | null;
 }

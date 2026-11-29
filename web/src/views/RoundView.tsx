@@ -118,8 +118,7 @@ export function RoundView({ roundId }: { roundId: number }) {
       {toolbar}
       <h1 className="large-title">{round.name}</h1>
       <p className="muted subtitle">
-        {round.status_label} · {round.year} · max {round.max_off_per_day} off per day
-        {loadError && " · offline, retrying…"}
+        {loadError ? "Offline, retrying…" : round.summary}
       </p>
 
       {viewer.banner && <BannerView banner={viewer.banner} />}

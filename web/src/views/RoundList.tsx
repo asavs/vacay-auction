@@ -68,7 +68,7 @@ export function RoundList({ me, onSwitchUser }: { me: Staff; onSwitchUser: () =>
             <a key={r.id} href={`#/rounds/${r.id}`} className="list-item">
               <span className="item-main">
                 <strong>{r.name}</strong>
-                <span className="muted small">{r.year} · max {r.max_off_per_day} off per day</span>
+                <span className="muted small">{r.summary}</span>
               </span>
               <span className={`status status-${r.status}`}>{r.status_label}</span>
               <Icon name="chevron" className="chevron" size={16} />
@@ -132,7 +132,7 @@ function CreateRoundSheet({ open, onClose }: { open: boolean; onClose: () => voi
         <Field label="Year">
           <input type="number" required min={2000} max={2100} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
         </Field>
-        <Field label="Max off per day">
+        <Field label="Most people off per day">
           <input type="number" required min={1} inputMode="numeric" value={maxOff} onChange={(e) => setMaxOff(e.target.value)} />
         </Field>
       </div>
