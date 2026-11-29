@@ -50,6 +50,16 @@ xcodebuild -project VacayAuction.xcodeproj -scheme VacayAuction \
 The `.xcodeproj` is not checked in. It is fully derived from `project.yml`, and generated
 pbxproj files make noisy diffs.
 
+## Calendar
+
+Every calendar (the day picker, "Unit calendar", the manager's "Show on the calendar") is
+`MonthCalendar` in `Sources/VacayUI/MonthCalendar.swift`: one month at a time for the round's
+year, with a previous/next chevron and a month menu above it. On iOS the month is Airbnb's
+[HorizonCalendar](https://github.com/airbnb/HorizonCalendar) (pinned to 2.0.0, paged
+horizontally, so a swipe moves a month). HorizonCalendar is UIKit-only, so `Package.swift` links
+it for iOS only and the macOS build uses a SwiftUI grid behind the same header. Both draw each
+day with `DayCell` in `CalendarViews.swift`.
+
 ## Notes on the API mapping
 
 - JSON is snake_case and is mapped with `convertFromSnakeCase` / `convertToSnakeCase`.

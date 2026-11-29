@@ -1,120 +1,43 @@
 import SwiftUI
 import VacayKit
 
-/// All twelve months of the round's year, adaptive to width (1 column on iPhone, 3–4 on Mac).
-///
-/// The same grid serves the day picker (tap toggles a day) and the read-only calendars
-/// (tap shows who is off). `marked` days are drawn in the accent colour.
-struct YearCalendarView: View {
-    let year: Int
-    let days: [DayDate: CalendarDay]
-    let isMarked: (DayDate) -> Bool
-    let isEnabled: (DayDate) -> Bool
-    /// Read-only calendars don't grey out days that do nothing when tapped.
-    let readOnly: Bool
-    let onTap: (DayDate) -> Void
-
-    /// The day picker: tapping selects or deselects a day.
-    init(year: Int, model: RoundDetailViewModel) {
-        self.year = year
-        days = model.calendarIndex
-        isMarked = { model.isSelected($0) }
-        isEnabled = { model.isSelectable($0) }
-        readOnly = false
-        onTap = { model.toggle($0) }
-    }
-
-    /// A read-only calendar: `marked` days are highlighted, and tapping a day that
-    /// has names calls `showNames`.
-    init(year: Int, days: [DayDate: CalendarDay], marked: Set<DayDate>, showNames: @escaping (CalendarDay) -> Void) {
-        self.year = year
-        self.days = days
-        isMarked = { marked.contains($0) }
-        // Never disabled: a disabled button is dimmed, and nothing here is unavailable.
-        // Tapping a day with no names does nothing.
-        isEnabled = { _ in true }
-        readOnly = true
-        onTap = { if let info = days[$0], !info.names.isEmpty { showNames(info) } }
-    }
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 16, alignment: .top)], spacing: 16) {
-            ForEach(MonthGrid.year(year)) { grid in
-                MonthGridView(grid: grid, calendar: self)
-            }
-        }
-    }
-}
-
-struct MonthGridView: View {
-    let grid: MonthGrid
-    let calendar: YearCalendarView
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(grid.title).font(.subheadline.bold())
-            LazyVGrid(columns: columns, spacing: 4) {
-                ForEach(Array(MonthGrid.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                    Text(symbol).font(.caption2).foregroundStyle(.secondary)
-                }
-                ForEach(Array(grid.cells.enumerated()), id: \.offset) { _, day in
-                    if let day {
-                        DayCell(day: day,
-                                info: calendar.days[day],
-                                isSelected: calendar.isMarked(day),
-                                isEnabled: calendar.isEnabled(day),
-                                readOnly: calendar.readOnly) {
-                            calendar.onTap(day)
-                        }
-                    } else {
-                        Color.clear.frame(height: 34)
-                    }
-                }
-            }
-        }
-    }
-}
-
+/// How one day looks, in every calendar and on every platform (see `MonthCalendar`).
+/// Not a button: the calendar around it handles taps.
 struct DayCell: View {
     let day: DayDate
     let info: CalendarDay?
     let isSelected: Bool
     let isEnabled: Bool
     var readOnly = false
-    let action: () -> Void
 
     private var isBlocked: Bool { info?.blocked == true }
     private var isFull: Bool { info?.full == true && !isBlocked }
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 0) {
-                Text("\(day.day)")
-                    .font(.callout)
-                    .strikethrough(isFull && !isSelected)
-                if let count = info?.count, count > 0, !isFull, !isBlocked {
-                    Text("\(count)")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .orange)
-                } else {
-                    Text(" ").font(.system(size: 9))
-                }
+        VStack(spacing: 0) {
+            Text("\(day.day)")
+                .font(.callout)
+                .strikethrough(isFull && !isSelected)
+            if let count = info?.count, count > 0, !isFull, !isBlocked {
+                Text("\(count)")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .orange)
+            } else {
+                Text(" ").font(.system(size: 9))
             }
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .foregroundStyle(foreground)
-            .background(RoundedRectangle(cornerRadius: 6).fill(background))
-            .overlay {
-                if isBlocked && !isSelected {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
-                }
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
+        .frame(maxWidth: .infinity, minHeight: 34, maxHeight: .infinity)
+        .foregroundStyle(foreground)
+        .background(RoundedRectangle(cornerRadius: 6).fill(background))
+        .overlay {
+            if isBlocked && !isSelected {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(readOnly ? [] : .isButton)
     }
 
     private var foreground: Color {
@@ -214,7 +137,7 @@ struct ReadOnlyCalendar: View {
                     Text("Tap a day to see who's off.").font(.caption).foregroundStyle(.secondary)
                 }
                 CalendarLegend(markLabel: markLabel, showsBlocked: days.values.contains(where: \.blocked))
-                YearCalendarView(year: year, days: days, marked: marked) { namesDay = $0 }
+                MonthCalendar(year: year, days: days, marked: marked) { namesDay = $0 }
             }
             .padding(.top, 8)
         } label: {

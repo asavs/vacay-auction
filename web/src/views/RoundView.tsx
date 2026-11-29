@@ -282,7 +282,9 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
     <>
       <section className="group">
         <h3>Pick your days</h3>
+        {/* Keyed by the turn, so a returned bid opens on the month of its first picked day. */}
         <Calendar
+          key={turnKey}
           year={round.year}
           days={calendar}
           selected={picks}
@@ -356,7 +358,7 @@ function ManagerPanel({ round, info, calendar, busy, act, onDayInfo, reload }: {
       ))}
 
       {reviews.length > 0 && (
-        // Folded away by default so the queue stays in reach; twelve months is a long scroll.
+        // Folded away by default so the queue stays in reach.
         // One calendar for all waiting bids: every requested day is outlined.
         <details>
           <summary><strong>Show on the calendar</strong></summary>

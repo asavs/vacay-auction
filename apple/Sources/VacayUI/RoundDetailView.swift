@@ -194,7 +194,7 @@ struct RoundDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Pick your days").font(.headline)
                 CalendarLegend(showsBlocked: model.hasBlockedDays)
-                YearCalendarView(year: year, model: model)
+                MonthCalendar(year: year, model: model)
             }
         }
     }
