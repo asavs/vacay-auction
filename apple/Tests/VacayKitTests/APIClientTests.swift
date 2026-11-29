@@ -1,0 +1,192 @@
+import XCTest
+@testable import VacayKit
+
+/// Intercepts every request made by a session configured with it.
+final class StubURLProtocol: URLProtocol {
+    struct Captured {
+        var request: URLRequest
+        var body: Data?
+    }
+
+    nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, Data))?
+    nonisolated(unsafe) static var captured: [Captured] = []
+
+    static func session() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        // URLSession moves httpBody into a stream before it reaches the protocol.
+        var body = request.httpBody
+        if body == nil, let stream = request.httpBodyStream {
+            stream.open()
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                data.append(buffer, count: n)
+            }
+            stream.close()
+            body = data
+        }
+        Self.captured.append(Captured(request: request, body: body))
+        let (status, data) = Self.handler?(request) ?? (200, Data("{}".utf8))
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+final class APIClientTests: XCTestCase {
+    let base = URL(string: "http://localhost:8080")!
+
+    override func setUp() {
+        StubURLProtocol.handler = nil
+        StubURLProtocol.captured = []
+    }
+
+    private func json(_ data: Data?) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+    }
+
+    func testStaffListNeedsNoAuthHeader() throws {
+        let request = try APIClient(baseURL: base).makeRequest(API.listStaff())
+        XCTAssertEqual(request.url?.absoluteString, "http://localhost:8080/api/staff")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Staff-Id"))
+    }
+
+    func testAuthenticatedCallsRequireStaffId() throws {
+        XCTAssertThrowsError(try APIClient(baseURL: base).makeRequest(API.listRounds())) {
+            XCTAssertEqual($0 as? APIError, .notSignedIn)
+        }
+        let request = try APIClient(baseURL: base, staffId: 5).makeRequest(API.me())
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Staff-Id"), "5")
+        XCTAssertEqual(request.url?.path, "/api/me")
+    }
+
+    func testRequestPathsAndMethods() throws {
+        let client = APIClient(baseURL: base, staffId: 1)
+        let cases: [(URLRequest, String, String)] = [
+            (try client.makeRequest(API.round(3)), "GET", "/api/rounds/3"),
+            (try client.makeRequest(API.openRound(3)), "POST", "/api/rounds/3/open"),
+            (try client.makeRequest(API.skipCurrent(roundId: 3)), "POST", "/api/rounds/3/skip"),
+            (try client.makeRequest(API.approveBid(9)), "POST", "/api/bids/9/approve"),
+            (try client.makeRequest(API.returnBid(9, note: "x")), "POST", "/api/bids/9/return"),
+            (try client.makeRequest(API.submitBid(roundId: 3, dates: [])), "POST", "/api/rounds/3/bids"),
+        ]
+        for (request, method, path) in cases {
+            XCTAssertEqual(request.httpMethod, method, path)
+            XCTAssertEqual(request.url?.path, path)
+        }
+    }
+
+    func testBaseURLWithPathPrefix() throws {
+        let client = APIClient(baseURL: URL(string: "http://example.test/vacay/")!, staffId: 1)
+        XCTAssertEqual(try client.makeRequest(API.listRounds()).url?.absoluteString,
+                       "http://example.test/vacay/api/rounds")
+    }
+
+    func testSnakeCaseRequestBodies() throws {
+        let client = APIClient(baseURL: base, staffId: 1)
+        let round = try client.makeRequest(API.createRound(NewRound(name: "2027", year: 2027, maxOffPerDay: 2)))
+        XCTAssertEqual(round.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let roundBody = try json(round.httpBody)
+        XCTAssertEqual(roundBody["max_off_per_day"] as? Int, 2)
+        XCTAssertEqual(roundBody["year"] as? Int, 2027)
+
+        let staff = try client.makeRequest(API.createStaff(NewStaff(
+            name: "Ed", email: "ed@example.com", seniorityRank: 4, allotmentDays: 12, role: .staff)))
+        let staffBody = try json(staff.httpBody)
+        XCTAssertEqual(staffBody["seniority_rank"] as? Int, 4)
+        XCTAssertEqual(staffBody["allotment_days"] as? Int, 12)
+        XCTAssertEqual(staffBody["role"] as? String, "staff")
+    }
+
+    func testSubmitBidRoundTripThroughStub() async throws {
+        StubURLProtocol.handler = { _ in
+            (200, Data("""
+            { "id": 40, "round_id": 3, "staff_id": 2, "dates": ["2027-01-02", "2027-03-04"],
+              "status": "pending", "note": null, "submitted_at": "2027-01-01T00:00:00Z", "decided_at": null }
+            """.utf8))
+        }
+        let client = APIClient(baseURL: base, staffId: 2, session: StubURLProtocol.session())
+        let dates = [DayDate("2027-03-04")!, DayDate("2027-01-02")!]
+        let bid = try await client.send(API.submitBid(roundId: 3, dates: dates))
+        XCTAssertEqual(bid.id, 40)
+        XCTAssertEqual(bid.status, .pending)
+
+        let captured = try XCTUnwrap(StubURLProtocol.captured.first)
+        XCTAssertEqual(captured.request.httpMethod, "POST")
+        XCTAssertEqual(captured.request.url?.absoluteString, "http://localhost:8080/api/rounds/3/bids")
+        XCTAssertEqual(captured.request.value(forHTTPHeaderField: "X-Staff-Id"), "2")
+        let body = try json(captured.body)
+        XCTAssertEqual(body["dates"] as? [String], ["2027-01-02", "2027-03-04"], "sorted YYYY-MM-DD strings")
+    }
+
+    func testReturnBidSendsNote() async throws {
+        StubURLProtocol.handler = { _ in (200, Data(ModelDecodingTests.roundDetailJSON.utf8)) }
+        let client = APIClient(baseURL: base, staffId: 1, session: StubURLProtocol.session())
+        let detail = try await client.send(API.returnBid(12, note: "Too many in July"))
+        XCTAssertEqual(detail.round.id, 7)
+        let body = try json(StubURLProtocol.captured.first?.body)
+        XCTAssertEqual(body["note"] as? String, "Too many in July")
+    }
+
+    func testServerErrorMessageIsSurfaced() async throws {
+        StubURLProtocol.handler = { _ in (409, Data(#"{"error":"It is not your turn"}"#.utf8)) }
+        let client = APIClient(baseURL: base, staffId: 4, session: StubURLProtocol.session())
+        do {
+            _ = try await client.send(API.submitBid(roundId: 3, dates: [DayDate("2027-01-02")!]))
+            XCTFail("expected error")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .server(status: 409, message: "It is not your turn"))
+            XCTAssertEqual(error.localizedDescription, "It is not your turn")
+        }
+    }
+
+    func testNonJSONErrorFallsBackToStatus() async throws {
+        StubURLProtocol.handler = { _ in (500, Data()) }
+        let client = APIClient(baseURL: base, session: StubURLProtocol.session())
+        do {
+            _ = try await client.send(API.listStaff())
+            XCTFail("expected error")
+        } catch let APIError.server(status, message) {
+            XCTAssertEqual(status, 500)
+            XCTAssertTrue(message.hasPrefix("HTTP 500"), message)
+        }
+    }
+
+    @MainActor
+    func testSessionStoreRemembersUser() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "vacay-tests-\(UUID().uuidString)"))
+        StubURLProtocol.handler = { _ in
+            (200, Data("""
+            [{ "id": 2, "name": "Bo", "email": "bo@example.com", "seniority_rank": 2, "allotment_days": 3, "role": "staff" },
+             { "id": 1, "name": "Ann", "email": "ann@example.com", "seniority_rank": 1, "allotment_days": 10, "role": "manager" }]
+            """.utf8))
+        }
+        let store = SessionStore(defaults: defaults, urlSession: StubURLProtocol.session())
+        await store.loadStaff()
+        XCTAssertEqual(store.staffList.map(\.id), [1, 2], "sorted by seniority")
+        XCTAssertNil(store.currentUser)
+        store.select(store.staffList[1])
+
+        let relaunched = SessionStore(defaults: defaults, urlSession: StubURLProtocol.session())
+        await relaunched.loadStaff()
+        XCTAssertEqual(relaunched.currentUser?.id, 2)
+        XCTAssertEqual(relaunched.client.staffId, 2)
+        relaunched.switchUser()
+        XCTAssertNil(relaunched.rememberedStaffId)
+    }
+}

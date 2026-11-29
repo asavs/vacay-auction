@@ -1,0 +1,238 @@
+//! HTTP layer: routing, X-Staff-Id auth, JSON (de)serialisation and error mapping.
+
+use std::sync::{Arc, Mutex};
+
+use axum::{
+    extract::{rejection::JsonRejection, rejection::PathRejection, FromRequestParts, Path, State},
+    http::{request::Parts, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use rusqlite::Connection;
+use serde_json::json;
+
+use crate::bidding::{self, Error};
+use crate::models::*;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Arc<Mutex<Connection>>,
+}
+
+impl AppState {
+    pub fn new(conn: Connection) -> Self {
+        Self { db: Arc::new(Mutex::new(conn)) }
+    }
+
+    fn with_db<T>(&self, f: impl FnOnce(&Connection) -> bidding::Result<T>) -> Result<T, ApiError> {
+        let conn = self.db.lock().unwrap_or_else(|p| p.into_inner());
+        f(&conn).map_err(ApiError::from)
+    }
+}
+
+// ---------------------------------------------------------------- errors
+
+#[derive(Debug)]
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self { status, message: message.into() }
+    }
+}
+
+impl From<Error> for ApiError {
+    fn from(e: Error) -> Self {
+        let status = match &e {
+            Error::NotFound(_) => StatusCode::NOT_FOUND,
+            Error::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Error::Forbidden(_) => StatusCode::FORBIDDEN,
+            Error::Conflict(_) => StatusCode::CONFLICT,
+            Error::Db(err) => {
+                eprintln!("database error: {err}");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        };
+        ApiError::new(status, e.to_string())
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(r: JsonRejection) -> Self {
+        ApiError::new(StatusCode::BAD_REQUEST, r.body_text())
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(r: PathRejection) -> Self {
+        ApiError::new(StatusCode::BAD_REQUEST, r.body_text())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(json!({ "error": self.message }))).into_response()
+    }
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+// ---------------------------------------------------------------- auth
+
+/// The caller, identified by the `X-Staff-Id` header. Missing/unknown → 401.
+pub struct Caller(pub Staff);
+
+impl Caller {
+    fn require_manager(&self) -> ApiResult<()> {
+        if self.0.is_manager() {
+            Ok(())
+        } else {
+            Err(ApiError::new(StatusCode::FORBIDDEN, "manager access required"))
+        }
+    }
+}
+
+impl FromRequestParts<AppState> for Caller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let unauthorized = |m: &str| ApiError::new(StatusCode::UNAUTHORIZED, m);
+        let raw = parts
+            .headers
+            .get("x-staff-id")
+            .ok_or_else(|| unauthorized("missing X-Staff-Id header"))?;
+        let id: i64 = raw
+            .to_str()
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .ok_or_else(|| unauthorized("X-Staff-Id must be an integer staff id"))?;
+        let staff = state
+            .with_db(|c| bidding::get_staff(c, id))?
+            .ok_or_else(|| unauthorized("unknown staff id"))?;
+        Ok(Caller(staff))
+    }
+}
+
+// ---------------------------------------------------------------- routes
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/staff", get(list_staff).post(create_staff))
+        .route("/me", get(me))
+        .route("/rounds", get(list_rounds).post(create_round))
+        .route("/rounds/{id}", get(get_round))
+        .route("/rounds/{id}/open", post(open_round))
+        .route("/rounds/{id}/bids", post(submit_bid))
+        .route("/rounds/{id}/skip", post(skip))
+        .route("/bids/{id}/approve", post(approve_bid))
+        .route("/bids/{id}/return", post(return_bid))
+        .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such API endpoint") })
+        .with_state(state)
+}
+
+async fn list_staff(State(st): State<AppState>) -> ApiResult<Json<Vec<Staff>>> {
+    st.with_db(bidding::list_staff).map(Json)
+}
+
+async fn create_staff(
+    State(st): State<AppState>,
+    caller: Caller,
+    body: Result<Json<NewStaff>, JsonRejection>,
+) -> ApiResult<(StatusCode, Json<Staff>)> {
+    caller.require_manager()?;
+    let Json(body) = body?;
+    let staff = st.with_db(|c| bidding::create_staff(c, body))?;
+    Ok((StatusCode::CREATED, Json(staff)))
+}
+
+async fn me(caller: Caller) -> Json<Staff> {
+    Json(caller.0)
+}
+
+async fn list_rounds(State(st): State<AppState>, _caller: Caller) -> ApiResult<Json<Vec<Round>>> {
+    st.with_db(bidding::list_rounds).map(Json)
+}
+
+async fn create_round(
+    State(st): State<AppState>,
+    caller: Caller,
+    body: Result<Json<NewRound>, JsonRejection>,
+) -> ApiResult<(StatusCode, Json<Round>)> {
+    caller.require_manager()?;
+    let Json(body) = body?;
+    let round = st.with_db(|c| bidding::create_round(c, body))?;
+    Ok((StatusCode::CREATED, Json(round)))
+}
+
+async fn get_round(
+    State(st): State<AppState>,
+    _caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<RoundDetail>> {
+    let Path(id) = id?;
+    st.with_db(|c| bidding::round_detail(c, id)).map(Json)
+}
+
+async fn open_round(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<RoundDetail>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    st.with_db(|c| bidding::open_round(c, id)).map(Json)
+}
+
+async fn submit_bid(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+    body: Result<Json<BidRequest>, JsonRejection>,
+) -> ApiResult<(StatusCode, Json<Bid>)> {
+    let Path(id) = id?;
+    let Json(body) = body?;
+    let bid = st.with_db(|c| bidding::submit_bid(c, id, &caller.0, body.dates))?;
+    Ok((StatusCode::CREATED, Json(bid)))
+}
+
+async fn skip(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<RoundDetail>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    st.with_db(|c| bidding::skip_current(c, id)).map(Json)
+}
+
+async fn approve_bid(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<RoundDetail>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    st.with_db(|c| bidding::approve_bid(c, id)).map(Json)
+}
+
+async fn return_bid(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<RoundDetail>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    // Body is optional here: an empty body means "no note".
+    let req: ReturnRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        ReturnRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, format!("invalid JSON body: {e}")))?
+    };
+    st.with_db(|c| bidding::return_bid(c, id, req.note)).map(Json)
+}
