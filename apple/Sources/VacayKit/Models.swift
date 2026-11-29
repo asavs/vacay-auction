@@ -143,6 +143,9 @@ public struct Viewer: Hashable, Codable, Sendable {
     public var prefillDates: [DayDate]
     public var approvedDates: [DayDate]
     public var approvedRanges: [String]
+    /// Set while your bid awaits approval; it can still be withdrawn.
+    public var pendingBidId: Int?
+    public var pendingRanges: [String]
 }
 
 public struct Review: Hashable, Codable, Sendable, Identifiable {

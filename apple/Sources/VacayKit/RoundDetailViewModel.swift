@@ -106,6 +106,11 @@ public final class RoundDetailViewModel {
         await perform { try await self.client.send(API.openRound(self.roundId)) }
     }
 
+    /// Takes back a bid that is still awaiting approval; the person is up again with their days kept.
+    public func withdraw(bidId: Int) async {
+        await perform { try await self.client.send(API.withdrawBid(bidId)) }
+    }
+
     public func approve(bidId: Int) async {
         await perform { try await self.client.send(API.approveBid(bidId)) }
     }
@@ -133,7 +138,10 @@ public final class RoundDetailViewModel {
 
     private func apply(_ newDetail: RoundDetail) {
         detail = newDetail
-        if !canBid { selection.removeAll() }
+        if !canBid {
+            selection.removeAll()
+            prefilled = [] // so a withdrawn bid's days are offered again
+        }
         prefillFromReturnedBid()
     }
 

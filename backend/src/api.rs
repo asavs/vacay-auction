@@ -133,6 +133,7 @@ pub fn router(state: AppState) -> Router {
         .route("/rounds/{id}/skip", post(skip))
         .route("/bids/{id}/approve", post(approve_bid))
         .route("/bids/{id}/return", post(return_bid))
+        .route("/bids/{id}/withdraw", post(withdraw_bid))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "no such API endpoint") })
         .with_state(state)
 }
@@ -241,6 +242,15 @@ async fn approve_bid(
     caller.require_manager()?;
     let Path(id) = id?;
     st.with_db(|c| bidding::approve_bid(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+}
+
+async fn withdraw_bid(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<RoundDetail>> {
+    let Path(id) = id?;
+    st.with_db(|c| bidding::withdraw_bid(c, id, &caller.0)).map(|d| Json(view::decorate(d, &caller.0)))
 }
 
 async fn return_bid(

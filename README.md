@@ -51,6 +51,7 @@ Base path `/api`, JSON, snake_case. Every call except `GET /api/staff` needs an 
 | `POST /api/rounds/{id}/bids` | person who is up | Submit days |
 | `POST /api/bids/{id}/approve` | manager | Approve and advance the queue |
 | `POST /api/bids/{id}/return` | manager | Send back with a note |
+| `POST /api/bids/{id}/withdraw` | the bid's owner | Take back a bid that is awaiting approval |
 | `POST /api/rounds/{id}/skip` | manager | Skip the current person |
 
 The bidding rules live in `backend/src/bidding.rs`.

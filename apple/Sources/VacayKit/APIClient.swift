@@ -69,6 +69,10 @@ public enum API {
         Endpoint(method: .post, path: "/api/bids/\(id)/approve")
     }
 
+    public static func withdrawBid(_ id: Int) -> Endpoint<RoundDetail> {
+        Endpoint(method: .post, path: "/api/bids/\(id)/withdraw")
+    }
+
     public static func returnBid(_ id: Int, note: String) -> Endpoint<RoundDetail> {
         Endpoint(method: .post, path: "/api/bids/\(id)/return", body: encode(ReturnBid(note: note)))
     }

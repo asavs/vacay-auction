@@ -85,6 +85,8 @@ export interface Viewer {
   prefill_dates: IsoDate[];
   approved_dates: IsoDate[];
   approved_ranges: string[];
+  pending_bid_id: number | null; // set while your bid awaits approval; it can still be withdrawn
+  pending_ranges: string[];
 }
 
 export interface Review {

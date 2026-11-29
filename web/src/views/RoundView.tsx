@@ -127,6 +127,21 @@ export function RoundView({ roundId }: { roundId: number }) {
 
       {viewer.can_bid && <BidPanel round={round} viewer={viewer} calendar={calendar} busy={busy} act={act} />}
 
+      {viewer.pending_bid_id != null && (
+        <section className="group">
+          <h3>Your requested days</h3>
+          <DateList ranges={viewer.pending_ranges} />
+          <p className="muted small">You can take this back and change your days until your manager decides.</p>
+          <button type="button" className="btn" disabled={busy}
+            onClick={() => {
+              const id = viewer.pending_bid_id;
+              if (id != null) void act(() => api.withdrawBid(id), "Bid withdrawn. Your days are still selected.");
+            }}>
+            Withdraw bid
+          </button>
+        </section>
+      )}
+
       {!viewer.can_bid && viewer.approved_ranges.length > 0 && (
         <section className="group">
           <h3>Your approved days</h3>
@@ -178,7 +193,6 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
   round: Round; viewer: Viewer; calendar: CalendarDay[]; busy: boolean; act: Act;
 }) {
   const { showMessage } = useFlash();
-  const [confirming, setConfirming] = useState<ConfirmRequest | null>(null);
   const allotment = viewer.allotment_days;
   // A new turn (or a newly returned bid) resets the picks; polling does not.
   const turnKey = `${round.id}:${viewer.prefill_dates.join(",")}`;
@@ -212,11 +226,13 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
   const submit = () => {
     const dates = [...picks].sort();
     if (!dates.length) return;
-    setConfirming({
-      title: `Submit ${plural(dates.length, "day")} for approval?`,
-      message: "Your manager will review them. You can't change them after this unless the bid is returned to you.",
-      confirmLabel: "Submit",
-      run: () => void act(() => api.submitBid(round.id, dates), "Bid submitted. Your manager has been asked to approve it."),
+    // No "are you sure": a submitted bid can be taken back until the manager decides.
+    void act(async () => {
+      const bid = await api.submitBid(round.id, dates);
+      showMessage(`Sent ${plural(dates.length, "day")} to your manager.`, "success", {
+        label: "Undo",
+        run: () => void act(() => api.withdrawBid(bid.id), "Bid withdrawn. Your days are still selected."),
+      });
     });
   };
 
@@ -242,7 +258,6 @@ function BidPanel({ round, viewer, calendar, busy, act }: {
           <button type="button" className="btn btn-primary" disabled={busy || n === 0} onClick={submit}>Submit</button>
         </div>
       </div>
-      <Confirm request={confirming} onClose={() => setConfirming(null)} />
     </>
   );
 }

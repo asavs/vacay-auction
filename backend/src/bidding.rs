@@ -230,11 +230,14 @@ pub fn round_detail(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
         .filter(|s| s.role == ROLE_STAFF)
         .map(|staff| {
             let bid = bids.iter().find(|b| b.staff_id == staff.id).cloned();
+            // A withdrawn bid is stored as "returned" with no decision time: the person
+            // is simply up again, and their earlier picks are kept to start from.
+            let withdrawn = bid.as_ref().is_some_and(|b| b.status == "returned" && b.decided_at.is_none());
             let state = match bid.as_ref().map(|b| b.status.as_str()) {
                 Some("approved") => "approved",
                 Some("skipped") => "skipped",
                 Some("pending") => "pending_approval",
-                Some("returned") => "returned",
+                Some("returned") if !withdrawn => "returned",
                 _ if round.current_staff_id == Some(staff.id) => "current",
                 _ => "waiting",
             };
@@ -388,6 +391,25 @@ pub fn return_bid(conn: &Connection, bid_id: i64, note: Option<String>) -> Resul
     conn.execute(
         "UPDATE bids SET status = 'returned', note = ?2, decided_at = ?3 WHERE id = ?1",
         params![bid_id, note, now()],
+    )?;
+    round_detail(conn, bid.round_id)
+}
+
+/// Take back a bid the manager has not decided yet. The person is up again with their picks kept.
+pub fn withdraw_bid(conn: &Connection, bid_id: i64, caller: &Staff) -> Result<RoundDetail> {
+    let bid = get_bid(conn, bid_id)?;
+    if bid.staff_id != caller.id {
+        return Err(Error::Forbidden("you can only withdraw your own bid".into()));
+    }
+    if bid.status != "pending" {
+        return Err(Error::Conflict(format!(
+            "bid is {}; only a bid that is awaiting approval can be withdrawn",
+            bid.status
+        )));
+    }
+    conn.execute(
+        "UPDATE bids SET status = 'returned', note = NULL, submitted_at = NULL, decided_at = NULL WHERE id = ?1",
+        [bid_id],
     )?;
     round_detail(conn, bid.round_id)
 }

@@ -105,6 +105,9 @@ pub struct Viewer {
     pub prefill_dates: Vec<String>,
     pub approved_dates: Vec<String>,
     pub approved_ranges: Vec<String>,
+    /// Set while the caller's bid awaits approval; it can still be withdrawn.
+    pub pending_bid_id: Option<i64>,
+    pub pending_ranges: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

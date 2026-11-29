@@ -6,7 +6,6 @@ struct RoundDetailView: View {
     @State private var model: RoundDetailViewModel
     @State private var returning: Review?
     @State private var confirmingSkip = false
-    @State private var confirmingSubmit = false
     @State private var confirmingOpen = false
 
     init(roundId: Int, title: String, me: Staff, client: APIClient) {
@@ -28,6 +27,9 @@ struct RoundDetailView: View {
                 }
                 if model.canBid, let round = model.round {
                     bidPanel(year: round.year)
+                }
+                if let viewer = model.detail?.viewer, let bidId = viewer.pendingBidId {
+                    pendingPanel(bidId: bidId, ranges: viewer.pendingRanges)
                 }
                 queueSection
             }
@@ -62,12 +64,6 @@ struct RoundDetailView: View {
             Button("Skip", role: .destructive) { Task { await model.skipCurrent() } }
         } message: {
             Text("The next person in seniority order will be up. They can't bid later in this round.")
-        }
-        .confirmationDialog("Submit \(model.selection.count) day\(model.selection.count == 1 ? "" : "s") for approval?",
-                            isPresented: $confirmingSubmit, titleVisibility: .visible) {
-            Button("Submit") { Task { await model.submit() } }
-        } message: {
-            Text("Your manager will review them. You can't change them after this unless the bid is returned to you.")
         }
         .confirmationDialog("Open this round for bidding?", isPresented: $confirmingOpen, titleVisibility: .visible) {
             Button("Open round") { Task { await model.openRound() } }
@@ -137,6 +133,23 @@ struct RoundDetailView: View {
         }
     }
 
+    /// Shown while a bid awaits approval: what was asked for, and a way to take it back.
+    private func pendingPanel(bidId: Int, ranges: [String]) -> some View {
+        GroupBox("Your requested days") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(ranges, id: \.self) { Text($0).font(.callout) }
+                Text("You can take this back and change your days until your manager decides.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button {
+                    Task { await model.withdraw(bidId: bidId) }
+                } label: { Label("Withdraw bid", systemImage: "arrow.uturn.backward") }
+                .buttonStyle(.bordered)
+                .disabled(model.isWorking)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     /// Pinned to the bottom while bidding, so Submit is always reachable.
     private var submitBar: some View {
         HStack {
@@ -148,8 +161,9 @@ struct RoundDetailView: View {
             Button("Clear") { model.clearSelection() }
                 .buttonStyle(.bordered)
                 .disabled(model.selection.isEmpty || model.isWorking)
+            // No "are you sure": a submitted bid can be withdrawn until the manager decides.
             Button {
-                confirmingSubmit = true
+                Task { await model.submit() }
             } label: {
                 if model.isWorking { ProgressView().controlSize(.small) } else { Text("Submit") }
             }

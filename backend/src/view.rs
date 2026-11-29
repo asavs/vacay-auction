@@ -185,6 +185,8 @@ pub fn decorate(mut detail: RoundDetail, viewer: &Staff) -> RoundDetail {
         prefill_dates: Vec::new(),
         approved_dates: Vec::new(),
         approved_ranges: Vec::new(),
+        pending_bid_id: None,
+        pending_ranges: Vec::new(),
     };
 
     if let Some(entry) = my_index.map(|i| &detail.queue[i]) {
@@ -196,8 +198,12 @@ pub fn decorate(mut detail: RoundDetail, viewer: &Staff) -> RoundDetail {
                 me.approved_dates = bid.dates.clone();
                 me.approved_ranges = bid.date_ranges.clone();
             }
-            if me.can_bid && entry.state == "returned" {
-                // Start a returned bid from the earlier picks, minus days that have since filled.
+            if bid.status == "pending" {
+                me.pending_bid_id = Some(bid.id);
+                me.pending_ranges = bid.date_ranges.clone();
+            }
+            if me.can_bid && bid.status == "returned" {
+                // Start a returned or withdrawn bid from the earlier picks, minus days that have since filled.
                 let full = |d: &String| detail.calendar.iter().any(|c| c.full && &c.date == d);
                 me.prefill_dates =
                     bid.dates.iter().filter(|d| !full(d)).take(viewer.allotment_days.max(0) as usize).cloned().collect();
@@ -245,6 +251,43 @@ mod tests {
     fn ranges_read_naturally() {
         let got = date_ranges(&dates(&["2027-07-06", "2027-07-05", "2027-12-24", "2027-07-07"]));
         assert_eq!(got, vec!["Mon Jul 5 – Wed Jul 7", "Fri Dec 24"]);
+    }
+
+    #[test]
+    fn a_pending_bid_can_be_withdrawn_by_its_owner() {
+        let conn = db::open_in_memory().unwrap();
+        let staff = bidding::list_staff(&conn).unwrap();
+        let people: Vec<_> = staff.iter().filter(|s| !s.is_manager()).collect();
+        let round = bidding::list_rounds(&conn).unwrap()[0].id;
+        bidding::open_round(&conn, round).unwrap();
+        let picks = dates(&["2027-07-05", "2027-07-06"]);
+        let bid = bidding::submit_bid(&conn, round, people[0], picks.clone()).unwrap();
+
+        let waiting = decorate(bidding::round_detail(&conn, round).unwrap(), people[0]).viewer.unwrap();
+        assert_eq!(waiting.pending_bid_id, Some(bid.id));
+        assert_eq!(waiting.pending_ranges, vec!["Mon Jul 5 – Tue Jul 6"]);
+
+        // Nobody else can withdraw it.
+        assert!(matches!(bidding::withdraw_bid(&conn, bid.id, people[1]), Err(bidding::Error::Forbidden(_))));
+
+        // The owner is up again with the same picks, and the days are free on the calendar.
+        let detail = decorate(bidding::withdraw_bid(&conn, bid.id, people[0]).unwrap(), people[0]);
+        assert!(detail.calendar.is_empty());
+        assert_eq!(detail.queue[0].state, "current");
+        let v = detail.viewer.unwrap();
+        assert!(v.can_bid);
+        assert_eq!(v.banner.unwrap().title, "You're up");
+        assert_eq!(v.prefill_dates, picks);
+        assert_eq!(v.pending_bid_id, None);
+
+        // It cannot be withdrawn twice or approved afterwards, but it can be sent again.
+        assert!(matches!(bidding::withdraw_bid(&conn, bid.id, people[0]), Err(bidding::Error::Conflict(_))));
+        assert!(matches!(bidding::approve_bid(&conn, bid.id), Err(bidding::Error::Conflict(_))));
+        let again = bidding::submit_bid(&conn, round, people[0], dates(&["2027-07-06"])).unwrap();
+        assert!(matches!(
+            bidding::approve_bid(&conn, again.id).and_then(|_| bidding::withdraw_bid(&conn, again.id, people[0])),
+            Err(bidding::Error::Conflict(_))
+        ));
     }
 
     #[test]

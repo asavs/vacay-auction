@@ -33,7 +33,8 @@ final class ModelDecodingTests: XCTestCase {
       "viewer": { "staff_id": 2, "is_manager": false, "can_bid": true, "allotment_days": 3,
                   "banner": { "kind": "returned", "tone": "warning", "title": "Returned: Christmas is full",
                               "body": "Adjust your days and submit again." },
-                  "prefill_dates": ["2027-12-24"], "approved_dates": [], "approved_ranges": [] },
+                  "prefill_dates": ["2027-12-24"], "approved_dates": [], "approved_ranges": [],
+                  "pending_bid_id": null, "pending_ranges": [] },
       "manager": null
     }
     """

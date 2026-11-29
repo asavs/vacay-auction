@@ -95,6 +95,7 @@ export const api = {
 
   submitBid: (roundId: number, dates: IsoDate[]) => request<Bid>("POST", `/rounds/${roundId}/bids`, { dates }),
   approveBid: (bidId: number) => request<RoundDetail>("POST", `/bids/${bidId}/approve`),
+  withdrawBid: (bidId: number) => request<RoundDetail>("POST", `/bids/${bidId}/withdraw`),
   returnBid: (bidId: number, note: string) => request<RoundDetail>("POST", `/bids/${bidId}/return`, { note }),
 };
 
