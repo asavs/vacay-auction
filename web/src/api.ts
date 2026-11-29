@@ -85,6 +85,7 @@ export const api = {
   listStaff: () => request<Staff[]>("GET", "/staff", undefined, false),
   createStaff: (staff: NewStaff) => request<Staff>("POST", "/staff", staff),
   me: () => request<Staff>("GET", "/me"),
+  myFeed: () => request<{ path: string; scope: "personal" | "unit" }>("GET", "/me/feed"),
 
   listRounds: () => request<Round[]>("GET", "/rounds"),
   createRound: (round: NewRound) => request<Round>("POST", "/rounds", round),

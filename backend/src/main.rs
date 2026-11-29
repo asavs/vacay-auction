@@ -1,6 +1,7 @@
 mod api;
 mod bidding;
 mod db;
+mod feed;
 mod models;
 
 use axum::Router;
@@ -16,7 +17,8 @@ async fn main() {
     let state = api::AppState::new(conn);
 
     let app = Router::new()
-        .nest("/api", api::router(state))
+        .nest("/api", api::router(state.clone()))
+        .nest("/feeds", api::feed_router(state))
         .fallback_service(ServeDir::new(&web_dir))
         .layer(CorsLayer::permissive());
 

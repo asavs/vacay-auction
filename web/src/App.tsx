@@ -8,6 +8,7 @@ import { useFlash } from "./flash";
 import { navigate } from "./nav";
 import type { Staff } from "./types";
 import { Picker } from "./views/Picker";
+import { CalendarFeed } from "./components/CalendarFeed";
 import { RoundList } from "./views/RoundList";
 import { RoundView } from "./views/RoundView";
 import { StaffAdmin } from "./views/StaffAdmin";
@@ -125,7 +126,7 @@ export function App() {
           </div>
         </div>
       </header>
-      <main className="page">{page}</main>
+      <main className="page">{page}<CalendarFeed me={me} /></main>
     </>
   );
 }

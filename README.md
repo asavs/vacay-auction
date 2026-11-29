@@ -43,6 +43,7 @@ Base path `/api`, JSON, snake_case. Every call except `GET /api/staff` needs an 
 | `GET /api/staff` | anyone | Staff list, by seniority |
 | `POST /api/staff` | manager | Add a person |
 | `GET /api/me` | signed in | Current person |
+| `GET /api/me/feed` | signed in | Path of your calendar feed |
 | `GET /api/rounds` | signed in | Rounds |
 | `POST /api/rounds` | manager | Create a draft round |
 | `GET /api/rounds/{id}` | signed in | Round, queue and calendar |
@@ -54,8 +55,13 @@ Base path `/api`, JSON, snake_case. Every call except `GET /api/staff` needs an 
 
 The bidding rules live in `backend/src/bidding.rs`.
 
+## Calendar feed
+
+`GET /feeds/<token>.ics` is a standard calendar subscription feed, so approved days show up in Apple Calendar, Google Calendar or Outlook. Staff get their own days; a manager's feed shows everyone's. It needs no header: the token in the link is the credential, so treat the link as private. The web app has an "Add to your calendar" card; the Apple and Windows apps do not link to it yet. Calendar apps on other devices need the backend at an address they can reach, not `localhost`.
+
 ## Not built yet
 
 - Real sign-in, notifications (text or email), turn timeouts
 - Letting a skipped person bid later
-- Blackout dates, multiple passes, export
+- Blackout dates, multiple passes
+- A way to reset a leaked calendar feed link

@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS staff (
     email           TEXT    NOT NULL,
     seniority_rank  INTEGER NOT NULL,
     allotment_days  INTEGER NOT NULL,
-    role            TEXT    NOT NULL CHECK (role IN ('manager', 'staff'))
+    role            TEXT    NOT NULL CHECK (role IN ('manager', 'staff')),
+    feed_token      TEXT
 );
 
 CREATE TABLE IF NOT EXISTS rounds (
@@ -55,6 +56,11 @@ pub fn open_in_memory() -> rusqlite::Result<Connection> {
 
 fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
+    // Databases created before calendar feeds existed lack this column.
+    let has_feed_token = conn.prepare("SELECT 1 FROM pragma_table_info('staff') WHERE name = 'feed_token'")?.exists([])?;
+    if !has_feed_token {
+        conn.execute_batch("ALTER TABLE staff ADD COLUMN feed_token TEXT")?;
+    }
     let staff_count: i64 = conn.query_row("SELECT COUNT(*) FROM staff", [], |r| r.get(0))?;
     if staff_count == 0 {
         seed(conn)?;

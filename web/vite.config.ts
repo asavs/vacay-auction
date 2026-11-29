@@ -8,6 +8,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": "http://localhost:8080",
+      "/feeds": "http://localhost:8080",
     },
   },
   build: {

@@ -13,6 +13,7 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use crate::bidding::{self, Error};
+use crate::feed;
 use crate::models::*;
 
 #[derive(Clone)]
@@ -123,6 +124,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/staff", get(list_staff).post(create_staff))
         .route("/me", get(me))
+        .route("/me/feed", get(my_feed))
         .route("/rounds", get(list_rounds).post(create_round))
         .route("/rounds/{id}", get(get_round))
         .route("/rounds/{id}/open", post(open_round))
@@ -151,6 +153,27 @@ async fn create_staff(
 
 async fn me(caller: Caller) -> Json<Staff> {
     Json(caller.0)
+}
+
+/// Where the caller's calendar feed lives. Managers get the unit-wide feed.
+async fn my_feed(State(st): State<AppState>, caller: Caller) -> ApiResult<Json<serde_json::Value>> {
+    let path = st.with_db(|c| feed::path_for(c, &caller.0))?;
+    let scope = if caller.0.is_manager() { "unit" } else { "personal" };
+    Ok(Json(json!({ "path": path, "scope": scope })))
+}
+
+/// Public calendar feeds: `/feeds/<token>.ics`. The token is the credential.
+pub fn feed_router(state: AppState) -> Router {
+    Router::new().route("/{file}", get(serve_feed)).with_state(state)
+}
+
+async fn serve_feed(State(st): State<AppState>, Path(file): Path<String>) -> Response {
+    let token = file.strip_suffix(".ics").unwrap_or(&file);
+    match st.with_db(|c| feed::calendar_for_token(c, token)) {
+        Ok(Some(ics)) => ([(axum::http::header::CONTENT_TYPE, "text/calendar; charset=utf-8")], ics).into_response(),
+        Ok(None) => ApiError::new(StatusCode::NOT_FOUND, "no such calendar feed").into_response(),
+        Err(e) => e.into_response(),
+    }
 }
 
 async fn list_rounds(State(st): State<AppState>, _caller: Caller) -> ApiResult<Json<Vec<Round>>> {

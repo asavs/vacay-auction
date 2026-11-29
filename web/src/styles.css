@@ -480,3 +480,7 @@ button.cal-day:hover:not(:disabled) { border-color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
   .cal-day { transition: background-color 0.08s ease, border-color 0.08s ease; }
 }
+
+.calendar-feed { margin-top: 16px; }
+.feed-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.feed-actions .btn { display: inline-flex; align-items: center; text-decoration: none; }
