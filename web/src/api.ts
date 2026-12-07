@@ -45,10 +45,13 @@ export function setStaffId(id: number | null): void {
 
 type Method = "GET" | "POST" | "PUT";
 
-async function request<T>(method: Method, path: string, body?: unknown, auth = true): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown, auth = true, asStaffId?: number): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth && currentStaffId != null) headers["X-Staff-Id"] = String(currentStaffId);
+  // `asStaffId` lets a screen with no signed-in identity (the picker) act as a staff
+  // member explicitly; everything else uses the remembered id.
+  const staffId = asStaffId ?? currentStaffId;
+  if (auth && staffId != null) headers["X-Staff-Id"] = String(staffId);
 
   let res: Response;
   try {
@@ -83,7 +86,7 @@ async function request<T>(method: Method, path: string, body?: unknown, auth = t
 
 export const api = {
   listStaff: () => request<Staff[]>("GET", "/staff", undefined, false),
-  createStaff: (staff: NewStaff) => request<Staff>("POST", "/staff", staff),
+  createStaff: (staff: NewStaff, asStaffId?: number) => request<Staff>("POST", "/staff", staff, true, asStaffId),
   me: () => request<Staff>("GET", "/me"),
   myFeed: () => request<{ path: string; scope: "personal" | "unit" }>("GET", "/me/feed"),
 
