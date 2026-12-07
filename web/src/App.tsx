@@ -1,6 +1,6 @@
 // App shell: "who are you?" gate and a tiny hash router. Each screen draws its own toolbar.
 //
-// Routes:  #/  round list   ·   #/rounds/:id  round detail   ·   #/staff  staff admin (manager)
+// Routes:  #/  bidding home   ·   #/rounds/:id  selected year   ·   #/settings  settings   ·   #/staff  staff admin (manager)
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, errorMessage, getStoredStaffId, setStaffId } from "./api";
@@ -65,16 +65,17 @@ export function App() {
 
   const switchUser = () => {
     setStaffId(null);
+    navigate("#/");
     setAuth({ kind: "picker" });
   };
 
   if (auth.kind === "loading") {
-    return <main className="page page-narrow"><p className="muted">Loading…</p></main>;
+    return <main className="page page-narrow"><p className="muted">Loading your profile…</p></main>;
   }
   if (auth.kind === "picker") {
     return (
-      <main className="page page-narrow">
-        <Picker onPick={async (s) => { setStaffId(s.id); await signIn(true); }} />
+      <main className={hash === "#/settings" ? "page" : "page picker-page"}>
+        <Picker settings={hash === "#/settings"} onPick={async (s) => { setStaffId(s.id); await signIn(true); }} />
       </main>
     );
   }
@@ -82,11 +83,11 @@ export function App() {
     return (
       <main className="page page-narrow">
         <div className="list list-padded">
-          <h2>Couldn't load</h2>
+          <h2>Couldn’t load your profile</h2>
           <p className="muted">{auth.message}</p>
           <div className="row">
             <button type="button" className="btn btn-primary" onClick={() => { setAuth({ kind: "loading" }); void signIn(false); }}>Try again</button>
-            <button type="button" className="btn" onClick={switchUser}>Switch user</button>
+            <button type="button" className="btn" onClick={switchUser}>Choose another profile</button>
           </div>
         </div>
       </main>

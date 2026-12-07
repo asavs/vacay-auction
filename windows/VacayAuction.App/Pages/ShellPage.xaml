@@ -6,7 +6,7 @@
 
     <NavigationView
         x:Name="NavView"
-        PaneDisplayMode="Left"
+        PaneDisplayMode="Auto"
         IsSettingsVisible="False"
         IsBackButtonVisible="Visible"
         IsBackEnabled="False"
@@ -14,12 +14,12 @@
         BackRequested="OnBackRequested">
 
         <NavigationView.MenuItems>
-            <NavigationViewItem x:Name="RoundsItem" Content="Rounds" Tag="rounds">
+            <NavigationViewItem x:Name="RoundsItem" Content="Bidding" Tag="rounds">
                 <NavigationViewItem.Icon>
                     <SymbolIcon Symbol="Calendar" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
-            <NavigationViewItem x:Name="StaffItem" Content="Staff" Tag="staff">
+            <NavigationViewItem x:Name="StaffItem" Content="Staff directory" Tag="staff">
                 <NavigationViewItem.Icon>
                     <SymbolIcon Symbol="People" />
                 </NavigationViewItem.Icon>
@@ -27,7 +27,7 @@
         </NavigationView.MenuItems>
 
         <NavigationView.FooterMenuItems>
-            <NavigationViewItem x:Name="SwitchUserItem" Content="Switch user" Tag="switch" SelectsOnInvoked="False">
+            <NavigationViewItem x:Name="SwitchUserItem" Content="Switch profile" Tag="switch" SelectsOnInvoked="False">
                 <NavigationViewItem.Icon>
                     <SymbolIcon Symbol="Contact" />
                 </NavigationViewItem.Icon>

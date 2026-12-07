@@ -5,7 +5,7 @@ import type { BannerKind } from "../types";
 
 type Glyph =
   | "back" | "chevron" | "chevron-left" | "chevrons-updown" | "refresh" | "plus" | "people" | "calendar" | "check"
-  | BannerKind;
+  | "settings" | "profile" | "manager-profile" | BannerKind;
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
@@ -30,13 +30,29 @@ function shape(name: Glyph) {
     case "chevron-left": return <path {...stroke} strokeWidth={2.6} d="M14.5 6 9 12l5.5 6" />;
     // chevron.up.chevron.down, the glyph on an iOS menu button.
     case "chevrons-updown": return <path {...stroke} strokeWidth={2.4} d="M8 9.5 12 5.5l4 4M8 14.5l4 4 4-4" />;
+    case "settings": return <g {...stroke} strokeWidth={1.7}>
+      <path d="m9.5 3 .6-1h3.8l.6 2.3 1.7 1 2.3-.6 1.9 3.2-1.6 1.8v2l1.6 1.8-1.9 3.3-2.3-.6-1.7 1-.6 2.3h-3.8l-.6-2.3-1.7-1-2.3.6-1.9-3.3 1.6-1.8v-2L3.6 8l1.9-3.2 2.3.6 1.7-1Z" transform="translate(0 1)" />
+      <circle cx="12" cy="12" r="3.1" />
+    </g>;
     case "refresh": return <path {...stroke} d="M19 12a7 7 0 1 1-2.6-5.4M17 3v4h-4" />;
     case "check": return <path {...stroke} strokeWidth={2.6} d="M5.5 12.5l4.5 4.5 8.5-10" />;
     case "plus": return <path {...stroke} d="M12 5v14M5 12h14" />;
+    case "profile":
+      return <>
+        <circle cx="12" cy="12" r="10" {...stroke} />
+        <circle cx="12" cy="9" r="3.3" fill="currentColor" />
+        <path d="M4.7 18.4C6 15 8.5 13.7 12 13.7s6 1.3 7.3 4.7a9.5 9.5 0 0 1-14.6 0Z" fill="currentColor" />
+      </>;
+    case "manager-profile":
+      return <Disc cut="M7 15.5c0-3 5-3 5 0m-2.5-6.8v.7m4.8 5.4c0-1.7 2.3-1.7 3 0m-1.7-5v.5" />;
     case "people":
       return <path fill="currentColor" d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-7 8c0-3.3 3.1-6 7-6s7 2.7 7 6v1H2v-1Zm15.5-8.5a3 3 0 1 0-1.6-5.5 5.4 5.4 0 0 1 0 5 3 3 0 0 0 1.6.5ZM18 20v-1a7 7 0 0 0-2-4.9c3.300-.3 6 2 6 4.900v1h-4Z" />;
     case "calendar":
-      return <path fill="currentColor" fillRule="evenodd" d="M7 2.500a1 1 0 0 1 1 1V4h8v-.5a1 1 0 1 1 2 0V4h.5A2.500 2.500 0 0 1 21 6.500v12a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 18.500v-12A2.500 2.500 0 0 1 5.500 4H6v-.5a1 1 0 0 1 1-1ZM5 9.500v9c0 .3.200.5.500.5h13c.3 0 .5-.2.500-.5v-9H5Z" />;
+      return <g fill="currentColor">
+        <rect x="3" y="5" width="18" height="15" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M3.5 5.5h17V9h-17zM7 3h1.6v3H7zm8.4 0H17v3h-1.6z" />
+        <path d="M6.5 11h2v2h-2zm4.5 0h2v2h-2zm4.5 0h2v2h-2zm-9 4h2v2h-2zm4.5 0h2v2h-2z" />
+      </g>;
     case "up": return <Disc cut="M7.500 12h9M13 8l4 4-4 4" />;
     case "approved": return <Disc cut="M7.500 12.500l3 3 6-7" />;
     case "returned": return <Disc cut="M10.500 7.500 7.500 10.500l3 3M7.500 10.500h6a3 3 0 0 1 0 6h-2" />;

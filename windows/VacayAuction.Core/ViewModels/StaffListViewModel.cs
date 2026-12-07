@@ -51,13 +51,13 @@ public sealed partial class StaffListViewModel : ViewModelBase
 
         if (!TryGetWholeNumber(NewSeniorityRank, 1, 100000, out var rank))
         {
-            ShowError("Seniority rank must be 1 or more (1 = most senior).");
+            ShowError("Enter a seniority rank of 1 or more.");
             return;
         }
 
         if (!TryGetWholeNumber(NewAllotmentDays, 0, 366, out var allotment))
         {
-            ShowError("Allotment must be between 0 and 366 days.");
+            ShowError("Enter 0 to 366 vacation days.");
             return;
         }
 

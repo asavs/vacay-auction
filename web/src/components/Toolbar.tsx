@@ -12,10 +12,21 @@ export function Toolbar({ left, right }: { left?: ReactNode; right?: ReactNode }
   );
 }
 
-export function BackButton({ href = "#/" }: { href?: string }) {
+export function SettingsNav({ children }: { children?: ReactNode }) {
   return (
-    <a className="glass glass-icon" href={href} aria-label="Back">
-      <Icon name="back" />
+    <nav className="settings-nav" aria-label="Navigation">
+      <a className="glass glass-icon" href="#/settings" aria-label="Settings" title="Settings">
+        <Icon name="settings" size={20} />
+      </a>
+      {children}
+    </nav>
+  );
+}
+
+export function BackButton({ href = "#/", label = "Bidding" }: { href?: string; label?: string }) {
+  return (
+    <a className="glass back-link" href={href} aria-label={`Back to ${label.toLowerCase()}`}>
+      <Icon name="back" size={15} /> {label}
     </a>
   );
 }
@@ -24,8 +35,8 @@ export function IconButton({ icon, label, onClick, disabled }: {
   icon: "refresh" | "plus"; label: string; onClick: () => void; disabled?: boolean;
 }) {
   return (
-    <button type="button" className="glass glass-icon" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
-      <Icon name={icon} />
+    <button type="button" className={icon === "plus" ? "btn btn-primary" : "glass glass-icon"} aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+      <Icon name={icon} size={18} />{icon === "plus" && label}
     </button>
   );
 }

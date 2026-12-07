@@ -8,7 +8,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = "Vacay Auction";
+        Title = "Vacation Bidding";
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1280, 860));
 
         AppServices.RootFrame = RootFrame;

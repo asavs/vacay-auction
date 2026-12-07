@@ -35,12 +35,19 @@ public struct RootView: View {
 struct StaffPickerView: View {
     @Bindable var session: SessionStore
     @State private var serverURL = ""
+    @State private var serverExpanded = false
 
     var body: some View {
         List {
             Section {
-                if session.staffList.isEmpty && !session.isLoading {
-                    Text("No staff loaded yet.")
+                LakeArtwork(baseURL: session.baseURL)
+                    .aspectRatio(1.5, contentMode: .fit)
+                    .frame(maxHeight: 280)
+                    .listRowInsets(EdgeInsets())
+            }
+            Section {
+                if session.staffList.isEmpty && !session.isLoading && session.errorMessage == nil {
+                    Text("No profiles available.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(session.staffList) { staff in
@@ -48,11 +55,17 @@ struct StaffPickerView: View {
                         session.select(staff)
                     } label: {
                         HStack {
+                            Image(systemName: staff.isManager ? "person.2.circle.fill" : "person.crop.circle")
+                                .font(.title2)
+                                .foregroundStyle(.tint)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading) {
                                 Text(staff.name).font(.headline)
-                                Text("Seniority #\(staff.seniorityRank) · \(staff.allotmentDays) days")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                if !staff.isManager {
+                                    Text("Rank \(staff.seniorityRank)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
                             if staff.isManager {
@@ -67,24 +80,24 @@ struct StaffPickerView: View {
                     .buttonStyle(.plain)
                 }
             } header: {
-                Text("Who are you?")
-            } footer: {
-                Text("Prototype sign-in: pick your name. You can switch user later.")
+                Text("Choose your profile")
             }
 
             if let error = session.errorMessage {
                 Section { ErrorText(message: error) }
             }
 
-            Section("Server") {
-                TextField("http://localhost:8080", text: $serverURL)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-                    .onSubmit(applyServer)
-                Button("Connect", action: applyServer)
+            Section {
+                DisclosureGroup("Server connection", isExpanded: $serverExpanded) {
+                    TextField("http://localhost:18427", text: $serverURL)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .onSubmit(applyServer)
+                    Button("Connect", action: applyServer)
+                }
             }
         }
         .navigationTitle("Vacation Bidding")

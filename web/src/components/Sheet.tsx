@@ -33,6 +33,7 @@ export function Sheet({ title, open, onClose, confirmLabel, onConfirm, confirmDi
     <dialog
       ref={ref}
       className="sheet"
+      aria-label={title}
       onClose={onClose}
       onClick={(e) => { if (e.target === ref.current) onClose(); }}
     >

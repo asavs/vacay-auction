@@ -15,9 +15,13 @@ public sealed partial class LoginViewModel : ViewModelBase
     [ObservableProperty]
     private bool isEmpty;
 
+    [ObservableProperty]
+    private Uri artworkUri;
+
     public LoginViewModel(Session session)
     {
         _session = session;
+        artworkUri = new Uri(session.Api.BaseUri, "art/lake.jpg");
         BaseUrl = session.Api.BaseUri.ToString().TrimEnd('/');
     }
 
@@ -26,6 +30,7 @@ public sealed partial class LoginViewModel : ViewModelBase
     public Task LoadAsync() => RunAsync(async () =>
     {
         _session.Api.SetBaseUrl(BaseUrl);
+        ArtworkUri = new Uri(_session.Api.BaseUri, "art/lake.jpg");
         var staff = await _session.Api.GetStaffAsync();
 
         People.Clear();

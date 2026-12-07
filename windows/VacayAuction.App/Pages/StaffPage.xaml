@@ -19,7 +19,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="Staff" Style="{StaticResource TitleTextBlockStyle}" />
+            <TextBlock Text="Staff directory" Style="{StaticResource TitleTextBlockStyle}" />
             <Button Grid.Column="1" Click="OnRefreshClick" ToolTipService.ToolTip="Refresh">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <SymbolIcon Symbol="Refresh" />
@@ -31,54 +31,56 @@
         <StackPanel Grid.Row="1" Spacing="8">
             <InfoBar
                 Severity="Error"
-                Title="Something went wrong"
                 Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 IsOpen="{x:Bind ViewModel.IsErrorOpen, Mode=TwoWay}" />
             <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
         </StackPanel>
 
         <!-- Add staff (manager only) -->
-        <Border Grid.Row="2" Style="{StaticResource CardBorderStyle}" Visibility="{x:Bind ViewModel.IsManager}">
+        <Expander Header="Add staff" HorizontalAlignment="Stretch" Grid.Row="2" Visibility="{x:Bind ViewModel.IsManager}">
             <StackPanel Spacing="12">
-                <TextBlock Text="Add staff member" Style="{StaticResource SubtitleTextBlockStyle}" />
-                <StackPanel Orientation="Horizontal" Spacing="12">
+                <Grid ColumnSpacing="12" RowSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <TextBox
                         Header="Name"
-                        Width="200"
                         Text="{x:Bind ViewModel.NewName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     <TextBox
                         Header="Email"
-                        Width="240"
+                        Grid.Column="1"
                         Text="{x:Bind ViewModel.NewEmail, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     <NumberBox
                         Header="Seniority rank"
-                        Width="140"
+                        Grid.Row="1"
                         Minimum="1"
                         SpinButtonPlacementMode="Compact"
                         Value="{x:Bind ViewModel.NewSeniorityRank, Mode=TwoWay}" />
                     <NumberBox
-                        Header="Allotment (days)"
-                        Width="150"
+                        Header="Vacation days"
+                        Grid.Row="1" Grid.Column="1"
                         Minimum="0"
                         Maximum="366"
                         SpinButtonPlacementMode="Compact"
                         Value="{x:Bind ViewModel.NewAllotmentDays, Mode=TwoWay}" />
-                    <CheckBox
+                    <CheckBox Grid.Row="2"
                         VerticalAlignment="Bottom"
                         Content="Manager"
                         IsChecked="{x:Bind ViewModel.NewIsManager, Mode=TwoWay}" />
-                    <Button
+                    <Button Grid.Row="2" Grid.Column="1" HorizontalAlignment="Right"
                         VerticalAlignment="Bottom"
                         Style="{StaticResource AccentButtonStyle}"
                         Content="Add"
                         Click="OnAddClick" />
-                </StackPanel>
-                <TextBlock
-                    Text="Rank 1 is the most senior and bids first."
-                    Style="{StaticResource CaptionTextBlockStyle}"
-                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
             </StackPanel>
-        </Border>
+        </Expander>
 
         <ListView Grid.Row="3" ItemsSource="{x:Bind ViewModel.People}" SelectionMode="None">
             <ListView.ItemTemplate>

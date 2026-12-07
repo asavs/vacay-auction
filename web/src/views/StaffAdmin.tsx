@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
+import { plural } from "../format";
 import { Field } from "../components/Field";
 import { Sheet } from "../components/Sheet";
 import { BackButton, IconButton, Toolbar } from "../components/Toolbar";
@@ -62,9 +63,8 @@ export function StaffAdmin() {
   return (
     <>
       <Toolbar left={<BackButton />} right={<IconButton icon="plus" label="Add staff" onClick={() => setAdding(true)} />} />
-      <h1 className="large-title">Staff</h1>
+      <h1 className="large-title">Staff directory</h1>
 
-      <h2 className="section-head">By seniority</h2>
       <div className="list">
         {error ? (
           <p className="list-padded error-text">{error}</p>
@@ -80,7 +80,7 @@ export function StaffAdmin() {
                 <span>{s.name}</span>
                 <span className="muted small">{s.email}</span>
               </span>
-              <span className="item-side">{s.role === "manager" ? "Manager" : `${s.allotment_days} days`}</span>
+              <span className="item-side">{s.role === "manager" ? "Manager" : plural(s.allotment_days, "day")}</span>
             </div>
           ))
         )}
@@ -94,7 +94,7 @@ export function StaffAdmin() {
           <Field label="Email">
             <input type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
-          <Field label="Seniority rank" hint="1 = most senior">
+          <Field label="Seniority rank">
             <input type="number" required min={1} inputMode="numeric" value={rank} onChange={(e) => setRank(e.target.value)} />
           </Field>
           <Field label="Vacation days">

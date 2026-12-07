@@ -14,44 +14,51 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Spacing="4">
-            <TextBlock Text="Who are you?" Style="{StaticResource TitleTextBlockStyle}" />
-            <TextBlock
-                Text="Prototype sign-in: pick yourself from the staff list. No password needed."
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                TextWrapping="Wrap" />
-        </StackPanel>
-
-        <Grid Grid.Row="1" ColumnSpacing="8">
+        <Grid Grid.Row="0" ColumnSpacing="20">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="2*" />
+                <ColumnDefinition Width="3*" />
             </Grid.ColumnDefinitions>
-            <TextBox
-                Grid.Column="0"
-                Header="Server"
-                PlaceholderText="http://localhost:8080"
-                Text="{x:Bind ViewModel.BaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-            <Button
-                Grid.Column="1"
-                VerticalAlignment="Bottom"
-                Content="Connect"
-                Click="OnConnectClick" />
+            <Border CornerRadius="12" VerticalAlignment="Center">
+                <Image Stretch="Uniform" AutomationProperties.AccessibilityView="Raw">
+                    <Image.Source><BitmapImage UriSource="{x:Bind ViewModel.ArtworkUri, Mode=OneWay}" /></Image.Source>
+                </Image>
+            </Border>
+            <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="Vacation Bidding"
+                       Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
         </Grid>
+
+        <Expander Grid.Row="1" Header="Server connection" HorizontalAlignment="Stretch">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox
+                    Grid.Column="0"
+                    Header="Server"
+                    PlaceholderText="http://localhost:18427"
+                    Text="{x:Bind ViewModel.BaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <Button
+                    Grid.Column="1"
+                    VerticalAlignment="Bottom"
+                    Content="Connect"
+                    Click="OnConnectClick" />
+            </Grid>
+        </Expander>
 
         <StackPanel Grid.Row="2" Spacing="8">
             <InfoBar
                 Severity="Error"
-                Title="Something went wrong"
                 Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 IsOpen="{x:Bind ViewModel.IsErrorOpen, Mode=TwoWay}" />
             <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
             <TextBlock
-                Text="No staff yet. Ask the backend to seed some, or check the server URL."
+                Text="No profiles available."
                 Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}" />
         </StackPanel>
 
-        <TextBlock Grid.Row="3" Text="Staff" Style="{StaticResource SubtitleTextBlockStyle}" />
+        <TextBlock Grid.Row="3" Text="Choose your profile" Style="{StaticResource SubtitleTextBlockStyle}" />
 
         <ListView
             Grid.Row="4"
@@ -64,7 +71,7 @@
                     <StackPanel Padding="0,8" Spacing="2">
                         <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <TextBlock
-                            Text="{x:Bind Detail}"
+                            Text="{x:Bind ProfileDetail}"
                             Style="{StaticResource CaptionTextBlockStyle}"
                             Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>

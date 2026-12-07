@@ -14,29 +14,30 @@ struct StaffAdminView: View {
             if let error = model.errorMessage {
                 Section { ErrorText(message: error) }
             }
-            Section("By seniority") {
+            Section {
                 ForEach(model.staff) { staff in
                     HStack {
-                        Text("#\(staff.seniorityRank)")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 32, alignment: .trailing)
+                        if !staff.isManager {
+                            Text("\(staff.seniorityRank).")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 32, alignment: .trailing)
+                        }
                         VStack(alignment: .leading) {
                             Text(staff.name)
                             Text(staff.email).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        VStack(alignment: .trailing) {
-                            Text("\(staff.allotmentDays) days")
-                            if staff.isManager {
-                                Text("Manager").font(.caption).foregroundStyle(.secondary)
-                            }
+                        if staff.isManager {
+                            Text("Manager").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(staff.allotmentDays == 1 ? "1 day" : "\(staff.allotmentDays) days")
                         }
                     }
                 }
             }
         }
-        .navigationTitle("Staff")
+        .navigationTitle("Staff directory")
         .refreshable { await model.load() }
         .task { await model.load() }
         .toolbar {
@@ -78,7 +79,7 @@ struct AddStaffSheet: View {
                     .keyboardType(.emailAddress)
                     #endif
                 Stepper("Seniority rank: \(rank)", value: $rank, in: 1...999)
-                Stepper("Allotment: \(allotment) days", value: $allotment, in: 0...365)
+                Stepper("Vacation days: \(allotment)", value: $allotment, in: 0...365)
                 Picker("Role", selection: $role) {
                     Text("Staff").tag(Role.staff)
                     Text("Manager").tag(Role.manager)
