@@ -6,7 +6,7 @@ Rust (axum + tokio + rusqlite/SQLite) API for the vacation bidding prototype.
 
 ```sh
 cd backend
-cargo run            # listens on http://0.0.0.0:8080
+DATABASE_PATH=./preview.db cargo run  # listens on http://0.0.0.0:18427
 cargo test           # bidding rule tests (in-memory SQLite)
 ```
 
@@ -20,7 +20,7 @@ To start over, stop the server and delete the database file.
 
 | Variable        | Default      | Meaning                                         |
 |-----------------|--------------|-------------------------------------------------|
-| `PORT`          | `8080`       | Listen port (bound on 0.0.0.0)                  |
+| `PORT`          | `18427`       | Listen port (bound on 0.0.0.0)                  |
 | `DATABASE_PATH` | `./vacay.db` | SQLite file (created if missing)                |
 | `WEB_DIR`       | `../web/dist`| Static files served at `/` for non-`/api` paths |
 

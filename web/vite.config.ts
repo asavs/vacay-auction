@@ -7,8 +7,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/api": "http://localhost:8080",
-      "/feeds": "http://localhost:8080",
+      "/art": "http://localhost:18427",
+      "/api": "http://localhost:18427",
+      "/feeds": "http://localhost:18427",
     },
   },
   build: {

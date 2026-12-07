@@ -112,7 +112,7 @@ public enum APIError: Error, Equatable, LocalizedError, Sendable {
 
 /// Thin async/await client over URLSession.
 public struct APIClient: Sendable {
-    public static let defaultBaseURL = URL(string: "http://localhost:8080")!
+    public static let defaultBaseURL = URL(string: "http://localhost:18427")!
     public static let staffIdHeader = "X-Staff-Id"
 
     public var baseURL: URL

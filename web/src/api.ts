@@ -4,7 +4,7 @@
 import type { Bid, IsoDate, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff } from "./types";
 
 // Relative: same origin in production (backend serves dist/ at /),
-// proxied to http://localhost:8080 by the Vite dev server.
+// proxied to http://localhost:18427 by the Vite dev server.
 const BASE = "/api";
 const STORAGE_KEY = "vacay.staffId";
 

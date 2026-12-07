@@ -23,8 +23,8 @@ swift test
 swift run VacayMac          # opens a macOS window
 ```
 
-The backend is expected at `http://localhost:8080`. You can change the server URL on the
-"Who are you?" screen; it is saved in UserDefaults along with the chosen staff member.
+The backend is expected at `http://localhost:18427`. You can change the server URL on the
+profile picker; it is saved in UserDefaults along with the chosen staff member.
 
 ## iOS app
 

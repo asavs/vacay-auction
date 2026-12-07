@@ -10,7 +10,7 @@ use tower_http::{cors::CorsLayer, services::ServeDir};
 
 #[tokio::main]
 async fn main() {
-    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+    let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(18427);
     let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "./vacay.db".into());
     let web_dir = std::env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into());
 

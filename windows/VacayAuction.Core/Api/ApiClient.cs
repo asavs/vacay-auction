@@ -13,7 +13,7 @@ namespace VacayAuction.Core.Api;
 /// </summary>
 public sealed class ApiClient : IDisposable
 {
-    public const string DefaultBaseUrl = "http://localhost:8080";
+    public const string DefaultBaseUrl = "http://localhost:18427";
 
     public static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
 
