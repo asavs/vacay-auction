@@ -4,6 +4,7 @@ public enum HTTPMethod: String, Sendable {
     case get = "GET"
     case post = "POST"
     case put = "PUT"
+    case delete = "DELETE"
 }
 
 /// A typed description of one API call. Build them with the `API` factory.
@@ -39,6 +40,41 @@ public enum API {
 
     public static func createStaff(_ staff: NewStaff) -> Endpoint<Staff> {
         Endpoint(method: .post, path: "/api/staff", body: encode(staff))
+    }
+
+    /// Ask to be added to the list. No sign-in needed; the manager approves it.
+    public static func join(_ join: NewJoin) -> Endpoint<JoinRequest> {
+        Endpoint(method: .post, path: "/api/join", body: encode(join), requiresAuth: false)
+    }
+
+    public static func listJoinRequests() -> Endpoint<[JoinRequest]> {
+        Endpoint(method: .get, path: "/api/join-requests")
+    }
+
+    public static func approveJoin(_ id: Int) -> Endpoint<Staff> {
+        Endpoint(method: .post, path: "/api/join-requests/\(id)/approve")
+    }
+
+    public static func rejectJoin(_ id: Int) -> Endpoint<Bool> {
+        Endpoint(method: .post, path: "/api/join-requests/\(id)/reject")
+    }
+
+    /// Partial update. The server refuses a rank change while a round is open.
+    public static func updateStaff(_ id: Int, _ update: StaffUpdate) -> Endpoint<Staff> {
+        Endpoint(method: .put, path: "/api/staff/\(id)", body: encode(update))
+    }
+
+    public static func deleteStaff(_ id: Int) -> Endpoint<Bool> {
+        Endpoint(method: .delete, path: "/api/staff/\(id)")
+    }
+
+    /// Set (non-empty) or clear (nil/empty) the manager's sign-in passcode.
+    public static func setPasscode(_ passcode: String?) -> Endpoint<Bool> {
+        Endpoint(method: .put, path: "/api/me/passcode", body: encode(PasscodeUpdate(passcode: passcode)))
+    }
+
+    public static func events() -> Endpoint<[ActivityEvent]> {
+        Endpoint(method: .get, path: "/api/events")
     }
 
     public static func me() -> Endpoint<Staff> {
@@ -116,26 +152,42 @@ public enum APIError: Error, Equatable, LocalizedError, Sendable {
         case .invalidURL(let url): "Invalid server URL: \(url)"
         }
     }
+
+    /// True when the server turned the manager away for want of a passcode.
+    public var isPasscodeRequired: Bool {
+        if case .server(let status, let message) = self { return status == 401 && message == "manager passcode required" }
+        return false
+    }
 }
 
 /// Thin async/await client over URLSession.
 public struct APIClient: Sendable {
     public static let defaultBaseURL = URL(string: "http://localhost:18427")!
     public static let staffIdHeader = "X-Staff-Id"
+    public static let passcodeHeader = "X-Staff-Passcode"
 
     public var baseURL: URL
     public var staffId: Int?
+    /// Sent with authenticated calls; only a manager whose passcode is set needs it.
+    public var passcode: String?
     public let session: URLSession
 
-    public init(baseURL: URL = APIClient.defaultBaseURL, staffId: Int? = nil, session: URLSession = .shared) {
+    public init(baseURL: URL = APIClient.defaultBaseURL, staffId: Int? = nil, passcode: String? = nil, session: URLSession = .shared) {
         self.baseURL = baseURL
         self.staffId = staffId
+        self.passcode = passcode
         self.session = session
     }
 
     public func withStaffId(_ id: Int?) -> APIClient {
         var copy = self
         copy.staffId = id
+        return copy
+    }
+
+    public func withPasscode(_ passcode: String?) -> APIClient {
+        var copy = self
+        copy.passcode = passcode
         return copy
     }
 
@@ -154,6 +206,9 @@ public struct APIClient: Sendable {
         if endpoint.requiresAuth {
             guard let staffId else { throw APIError.notSignedIn }
             request.setValue(String(staffId), forHTTPHeaderField: APIClient.staffIdHeader)
+            if let passcode, !passcode.isEmpty {
+                request.setValue(passcode, forHTTPHeaderField: APIClient.passcodeHeader)
+            }
         }
         return request
     }

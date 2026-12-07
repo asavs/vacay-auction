@@ -12,6 +12,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" ColumnSpacing="20">
@@ -52,6 +53,10 @@
                 Severity="Error"
                 Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 IsOpen="{x:Bind ViewModel.IsErrorOpen, Mode=TwoWay}" />
+            <InfoBar
+                Severity="Informational"
+                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}" />
             <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
             <TextBlock
                 Text="No profiles available."
@@ -78,5 +83,18 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+
+        <Button Grid.Row="5" HorizontalAlignment="Stretch" Click="OnJoinClick">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <SymbolIcon Symbol="Add" />
+                <StackPanel>
+                    <TextBlock Text="Add my name" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock
+                        Text="Your manager approves new people"
+                        Style="{StaticResource CaptionTextBlockStyle}"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </StackPanel>
+        </Button>
     </Grid>
 </Page>

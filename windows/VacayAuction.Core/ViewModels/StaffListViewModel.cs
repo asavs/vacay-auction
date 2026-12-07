@@ -4,7 +4,7 @@ using VacayAuction.Core.Models;
 
 namespace VacayAuction.Core.ViewModels;
 
-/// <summary>Staff list + add staff (manager).</summary>
+/// <summary>Staff list, join requests waiting on the manager, add/edit/remove (manager).</summary>
 public sealed partial class StaffListViewModel : ViewModelBase
 {
     private readonly Session _session;
@@ -24,6 +24,9 @@ public sealed partial class StaffListViewModel : ViewModelBase
     [ObservableProperty]
     private bool newIsManager;
 
+    [ObservableProperty]
+    private bool hasJoinRequests;
+
     public StaffListViewModel(Session session)
     {
         _session = session;
@@ -33,10 +36,11 @@ public sealed partial class StaffListViewModel : ViewModelBase
 
     public ObservableCollection<StaffItemViewModel> People { get; } = new();
 
+    public ObservableCollection<JoinRequestItemViewModel> JoinRequests { get; } = new();
+
     public Task LoadAsync() => RunAsync(async () =>
     {
-        var staff = await _session.Api.GetStaffAsync();
-        Replace(staff);
+        await ReloadAsync();
     });
 
     public Task CreateAsync() => RunAsync(async () =>
@@ -68,10 +72,86 @@ public sealed partial class StaffListViewModel : ViewModelBase
         NewEmail = "";
         NewIsManager = false;
         ClearError();
+        ShowStatus($"Added {name}.");
 
+        await ReloadAsync();
+    });
+
+    public Task ApproveJoinAsync(JoinRequestItemViewModel request) => RunAsync(async () =>
+    {
+        await _session.Api.ApproveJoinAsync(request.Id);
+        ShowStatus($"{request.Name} is on the list now.");
+        await ReloadAsync();
+    });
+
+    public Task DeclineJoinAsync(JoinRequestItemViewModel request) => RunAsync(async () =>
+    {
+        await _session.Api.RejectJoinAsync(request.Id);
+        ShowStatus($"Declined {request.Name}.");
+        await ReloadAsync();
+    });
+
+    /// <summary>Saves the edit dialog's fields. Rank is only accepted while no round is open (the server checks).</summary>
+    public Task<bool> SaveStaffAsync(int id, string name, string email, double rank, double allotment, bool isManager)
+        => RunAsync(async () =>
+        {
+            var trimmedName = name.Trim();
+            if (trimmedName.Length == 0)
+            {
+                ShowError("Enter a name.");
+                return;
+            }
+
+            if (!TryGetWholeNumber(rank, 1, 100000, out var seniority))
+            {
+                ShowError("Enter a seniority rank of 1 or more.");
+                return;
+            }
+
+            if (!TryGetWholeNumber(allotment, 0, 366, out var days))
+            {
+                ShowError("Enter 0 to 366 vacation days.");
+                return;
+            }
+
+            var updated = await _session.Api.UpdateStaffAsync(id, new StaffUpdateRequest
+            {
+                Name = trimmedName,
+                Email = email.Trim(),
+                SeniorityRank = seniority,
+                AllotmentDays = days,
+                Role = isManager ? StaffRole.Manager : StaffRole.Staff,
+            });
+
+            ClearError();
+            ShowStatus($"Saved {updated.Name}.");
+            await ReloadAsync();
+        });
+
+    public Task<bool> RemoveStaffAsync(int id, string name) => RunAsync(async () =>
+    {
+        await _session.Api.DeleteStaffAsync(id);
+        ClearError();
+        ShowStatus($"Removed {name}.");
+        await ReloadAsync();
+    });
+
+    private async Task ReloadAsync()
+    {
         var staff = await _session.Api.GetStaffAsync();
         Replace(staff);
-    });
+
+        JoinRequests.Clear();
+        if (_session.IsManager)
+        {
+            foreach (var request in await _session.Api.GetJoinRequestsAsync())
+            {
+                JoinRequests.Add(JoinRequestItemViewModel.From(request));
+            }
+        }
+
+        HasJoinRequests = JoinRequests.Count > 0;
+    }
 
     private void Replace(IReadOnlyCollection<Staff> staff)
     {

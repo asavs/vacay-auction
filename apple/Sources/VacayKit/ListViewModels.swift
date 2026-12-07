@@ -101,6 +101,7 @@ public struct RoundSettingsForm: Hashable, Sendable {
 @Observable
 public final class StaffAdminViewModel {
     public private(set) var staff: [Staff] = []
+    public private(set) var joinRequests: [JoinRequest] = []
     public private(set) var isLoading = false
     public var errorMessage: String?
 
@@ -118,6 +119,7 @@ public final class StaffAdminViewModel {
         defer { isLoading = false }
         do {
             staff = try await client.send(API.listStaff()).sorted { $0.seniorityRank < $1.seniorityRank }
+            joinRequests = try await client.send(API.listJoinRequests())
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -134,5 +136,41 @@ public final class StaffAdminViewModel {
             errorMessage = error.localizedDescription
             return nil
         }
+    }
+
+    /// Approve a join request. Returns the new person, or nil with `errorMessage` set.
+    @discardableResult
+    public func approve(_ request: JoinRequest) async -> Staff? {
+        do {
+            let staff = try await client.send(API.approveJoin(request.id))
+            await load()
+            return staff
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func reject(_ request: JoinRequest) async {
+        do {
+            _ = try await client.send(API.rejectJoin(request.id))
+            await load()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Changes a person's details. Errors are thrown for the sheet to show.
+    @discardableResult
+    public func update(_ id: Int, _ update: StaffUpdate) async throws -> Staff {
+        let staff = try await client.send(API.updateStaff(id, update))
+        await load()
+        return staff
+    }
+
+    /// Removes a person. The server refuses while they have bids or the current turn.
+    public func remove(_ id: Int) async throws {
+        _ = try await client.send(API.deleteStaff(id))
+        await load()
     }
 }

@@ -23,6 +23,7 @@ To start over, stop the server and delete the database file.
 | `PORT`          | `18427`       | Listen port (bound on 0.0.0.0)                  |
 | `DATABASE_PATH` | `./vacay.db` | SQLite file (created if missing)                |
 | `WEB_DIR`       | `../web/dist`| Static files served at `/` for non-`/api` paths |
+| `SEED_DEMO`     | unset        | `1` fills a fresh seeded draft round with two approved bids and one waiting on the manager, for demos |
 
 ## Auth (prototype)
 

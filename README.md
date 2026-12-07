@@ -25,6 +25,13 @@ cd backend && DATABASE_PATH=./preview.db cargo run
 
 Open [Vacay](http://localhost:18427/). Rust serves both the website and the API. The local preview uses `backend/preview.db`. Rebuild the web bundle to update the running preview. Restart Rust on the same port and database after a backend change. A new preview database starts with a manager, six staff and a draft 2027 vacation year.
 
+For a demo that already looks alive, add `SEED_DEMO=1` to the backend command on
+a fresh database: the 2027 round opens with two approved bids and one waiting on
+the manager. Delete the database file and restart to get back to the start.
+
+On a phone, open the site in the browser and choose **Add to Home Screen** (iOS)
+or **Install app** (Android): it runs full-screen with its own icon.
+
 The iPhone simulator and a Windows client on the server host use the same URL. On a separate Windows PC or a physical phone, enter the server host’s LAN address and port 18427 under **Server connection**. A previously saved server address takes precedence over the default.
 
 Other clients:

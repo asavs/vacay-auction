@@ -59,19 +59,28 @@ VacayAuction.Core/          net8.0 class library (no Windows deps)
 VacayAuction.App/           WinUI 3 app (net8.0-windows10.0.19041.0, unpackaged)
   App.xaml, MainWindow.xaml window + root frame
   AppServices.cs            shared Session, root frame
-  Pages/LoginPage           "Who are you?" picker (GET /api/staff)
-  Pages/ShellPage           NavigationView: Rounds, Staff (managers), Switch user
+  Pages/LoginPage           "Who are you?" picker, "Add my name" join request, manager passcode prompt
+  Pages/ShellPage           NavigationView: Rounds, Staff / Activity / Settings (managers), Switch user
   Pages/RoundsPage          bidding home, year picker and manager setup
   Pages/RoundDetailPage     queue, manager actions, day picker, 5-second polling
-  Pages/StaffPage           staff list + add staff (manager)
+  Pages/StaffPage           join requests, staff list, add/edit/remove (manager)
+  Pages/ActivityPage        the activity log, newest first (manager)
+  Pages/SettingsPage        manager passcode
 ```
 
 ## Using it
 
 1. Choose a profile. This prototype identifies the caller with `X-Staff-Id`.
-2. Managers can create and open rounds, approve bids, request changes with a note, and skip a turn.
-3. Staff can check their place in the bidding order, select dates, withdraw a pending bid, or bid late after a skipped turn.
-4. The round screen refreshes every five seconds. **Switch profile** returns to the picker.
+   Someone new taps **Add my name**; the manager approves the request under
+   **Waiting for you** in the staff directory.
+2. A manager with a passcode set is asked for it when signing in; every manager
+   call then carries it as `X-Staff-Passcode`. Set or clear it in **Settings**.
+3. Managers can create and open rounds, approve bids, request changes with a note,
+   skip a turn, and edit or remove people (removal is refused while the person has
+   bids or the current turn; a rank change waits until no round is open).
+4. **Activity** lists every change in plain words, newest first.
+5. Staff can check their place in the bidding order, select dates, withdraw a pending bid, or bid late after a skipped turn.
+6. The round screen refreshes every five seconds. **Switch profile** returns to the picker.
 
 ## If the first build fails
 

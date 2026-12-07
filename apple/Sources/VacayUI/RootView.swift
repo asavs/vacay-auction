@@ -36,6 +36,11 @@ struct StaffPickerView: View {
     @Bindable var session: SessionStore
     @State private var serverURL = ""
     @State private var serverExpanded = false
+    @State private var pendingPasscode: Staff?
+    @State private var passcodeInput = ""
+    @State private var passcodeError: String?
+    @State private var signingIn = false
+    @State private var showingJoin = false
 
     var body: some View {
         List {
@@ -52,7 +57,7 @@ struct StaffPickerView: View {
                 }
                 ForEach(session.staffList) { staff in
                     Button {
-                        session.select(staff)
+                        Task { await attemptSignIn(staff) }
                     } label: {
                         HStack {
                             Image(systemName: staff.isManager ? "person.2.circle.fill" : "person.crop.circle")
@@ -78,7 +83,27 @@ struct StaffPickerView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(signingIn)
                 }
+                Button {
+                    showingJoin = true
+                } label: {
+                    HStack {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading) {
+                            Text("Add my name").font(.headline)
+                            Text("Your manager approves new people")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             } header: {
                 Text("Choose your profile")
             }
@@ -102,7 +127,7 @@ struct StaffPickerView: View {
         }
         .navigationTitle("Vacation Bidding")
         .refreshable { await session.loadStaff() }
-        .overlay { if session.isLoading { ProgressView() } }
+        .overlay { if session.isLoading || signingIn { ProgressView() } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -111,10 +136,150 @@ struct StaffPickerView: View {
             }
         }
         .onAppear { serverURL = session.baseURLString }
+        .sheet(item: $pendingPasscode) { staff in
+            PasscodeSheet(staffName: staff.name, passcode: $passcodeInput, error: passcodeError, isBusy: signingIn) {
+                Task { await attemptSignIn(staff, passcode: passcodeInput) }
+            } onCancel: {
+                pendingPasscode = nil
+                passcodeInput = ""
+                passcodeError = nil
+            }
+        }
+        .sheet(isPresented: $showingJoin) {
+            JoinSheet(baseURL: session.baseURL)
+        }
+    }
+
+    /// Signs in; if the manager set a passcode the server asks for one first.
+    private func attemptSignIn(_ staff: Staff, passcode: String? = nil) async {
+        signingIn = true
+        defer { signingIn = false }
+        do {
+            try await session.signIn(staff, passcode: passcode)
+            pendingPasscode = nil
+            passcodeInput = ""
+            passcodeError = nil
+        } catch let error as APIError where error.isPasscodeRequired {
+            if passcode == nil {
+                pendingPasscode = staff
+            } else {
+                passcodeError = "That passcode didn’t match. Try again."
+            }
+        } catch {
+            session.errorMessage = error.localizedDescription
+        }
     }
 
     private func applyServer() {
         session.setBaseURL(serverURL)
         Task { await session.loadStaff() }
+    }
+}
+
+// MARK: - Manager passcode
+
+struct PasscodeSheet: View {
+    let staffName: String
+    @Binding var passcode: String
+    let error: String?
+    let isBusy: Bool
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Manager access needs the passcode.")
+                        .foregroundStyle(.secondary)
+                }
+                Section {
+                    SecureField("Passcode", text: $passcode)
+                        .onSubmit(onSubmit)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                }
+                if let error {
+                    Section { ErrorText(message: error) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Manager passcode")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Sign in", action: onSubmit)
+                        .disabled(isBusy || passcode.isEmpty)
+                }
+            }
+        }
+        .frame(minWidth: 380, minHeight: 240)
+    }
+}
+
+// MARK: - Add my name
+
+struct JoinSheet: View {
+    let baseURL: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var email = ""
+    @State private var isSending = false
+    @State private var errorMessage: String?
+    @State private var sentName: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name", text: $name)
+                    TextField("Email (optional)", text: $email)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        #endif
+                }
+                if let errorMessage {
+                    Section { ErrorText(message: errorMessage) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Add my name")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send") {
+                        Task { await send() }
+                    }
+                    .disabled(isSending || name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .alert("Request sent", isPresented: Binding(get: { sentName != nil }, set: { if !$0 { dismiss() } })) {
+                Button("Done") { dismiss() }
+            } message: {
+                Text("Sent. \(sentName ?? "You") will appear once the manager approves.")
+            }
+        }
+        .frame(minWidth: 380, minHeight: 280)
+    }
+
+    private func send() async {
+        isSending = true
+        defer { isSending = false }
+        do {
+            let request = try await APIClient(baseURL: baseURL).send(API.join(NewJoin(
+                name: name.trimmingCharacters(in: .whitespaces),
+                email: email.trimmingCharacters(in: .whitespaces))))
+            sentName = request.name
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }

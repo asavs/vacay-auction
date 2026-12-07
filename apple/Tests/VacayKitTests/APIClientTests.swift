@@ -218,8 +218,14 @@ final class APIClientTests: XCTestCase {
     @MainActor
     func testSessionStoreRemembersUser() async throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "vacay-tests-\(UUID().uuidString)"))
-        StubURLProtocol.handler = { _ in
-            (200, Data("""
+        StubURLProtocol.handler = { request in
+            // Restoring a remembered profile signs in, which asks GET /api/me.
+            if request.url?.path.hasSuffix("/api/me") == true {
+                return (200, Data("""
+                { "id": 2, "name": "Bo", "email": "bo@example.com", "seniority_rank": 2, "allotment_days": 3, "role": "staff" }
+                """.utf8))
+            }
+            return (200, Data("""
             [{ "id": 2, "name": "Bo", "email": "bo@example.com", "seniority_rank": 2, "allotment_days": 3, "role": "staff" },
              { "id": 1, "name": "Ann", "email": "ann@example.com", "seniority_rank": 1, "allotment_days": 10, "role": "manager" }]
             """.utf8))
@@ -236,5 +242,40 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(relaunched.client.staffId, 2)
         relaunched.switchUser()
         XCTAssertNil(relaunched.rememberedStaffId)
+    }
+
+    @MainActor
+    func testManagerPasscodeIsSentAndAskedFor() async throws {
+        StubURLProtocol.handler = { _ in
+            (200, Data(#"{ "id": 1, "name": "Ann", "email": "ann@example.com", "seniority_rank": 0, "allotment_days": 0, "role": "manager" }"#.utf8))
+        }
+        let client = APIClient(baseURL: base, staffId: 1, passcode: "hunter2", session: StubURLProtocol.session())
+        _ = try await client.send(API.me())
+        XCTAssertEqual(StubURLProtocol.captured.last?.request.value(forHTTPHeaderField: APIClient.passcodeHeader), "hunter2")
+
+        XCTAssertTrue(APIError.server(status: 401, message: "manager passcode required").isPasscodeRequired)
+        XCTAssertFalse(APIError.server(status: 401, message: "unknown staff id").isPasscodeRequired)
+    }
+
+    @MainActor
+    func testSignInAsksForAPasscodeWhenTheServerDoes() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "vacay-tests-\(UUID().uuidString)"))
+        StubURLProtocol.handler = { _ in (401, Data(#"{"error":"manager passcode required"}"#.utf8)) }
+        let store = SessionStore(defaults: defaults, urlSession: StubURLProtocol.session())
+        let manager = Staff(id: 1, name: "Ann", email: "ann@example.com", seniorityRank: 0, allotmentDays: 0, role: .manager)
+        do {
+            try await store.signIn(manager)
+            XCTFail("expected the passcode prompt")
+        } catch let error as APIError {
+            XCTAssertTrue(error.isPasscodeRequired)
+        }
+        XCTAssertNil(store.currentUser)
+
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: APIClient.passcodeHeader), "hunter2")
+            return (200, Data(#"{ "id": 1, "name": "Ann", "email": "ann@example.com", "seniority_rank": 0, "allotment_days": 0, "role": "manager" }"#.utf8))
+        }
+        try await store.signIn(manager, passcode: "hunter2")
+        XCTAssertEqual(store.currentUser?.id, 1)
     }
 }
