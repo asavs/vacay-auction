@@ -9,7 +9,7 @@ One Rust backend, three clients that all speak the same JSON API.
 | `backend/` | Rust (axum + SQLite) API; also serves the built web app | Builds, tests pass |
 | `web/` | Vite + React + TypeScript, run with Bun | Builds; tested against the backend |
 | `apple/` | Swift package (VacayKit, VacayUI, macOS launcher) + xcodegen iOS project | Builds; iOS app runs in the simulator |
-| `windows/` | WinUI 3 / .NET 8 | Written on a Mac, never compiled |
+| `windows/` | WinUI 3 / .NET 8 | Core builds on macOS. Native UI requires Windows |
 
 Each folder has its own README with details.
 
@@ -20,16 +20,16 @@ cd web && bun install && bun run build
 ```
 
 ```bash
-cd backend && cargo run
+cd backend && DATABASE_PATH=./preview.db cargo run
 ```
 
-Then open http://localhost:8080. The first run seeds a manager, six staff and a draft 2027 round. Sign-in is a name picker; there are no passwords in the prototype.
+Open [Vacay](http://localhost:18427/). Rust serves both the website and the API. The local preview uses `backend/preview.db`. Rebuild the web bundle to update the running preview. Restart Rust on the same port and database after a backend change. A new preview database starts with a manager, six staff and a draft 2027 vacation year.
 
-If port 8080 is taken, run the backend with `PORT=8090 cargo run` and use that port instead. The Apple and Windows apps have a Server field on the sign-in screen; `bun run dev` proxies to 8080 (change `vite.config.ts`).
+The iPhone simulator and a Windows client on the server host use the same URL. On a separate Windows PC or a physical phone, enter the server host’s LAN address and port 18427 under **Server connection**. A previously saved server address takes precedence over the default.
 
 Other clients:
 
-- Web with hot reload: `cd web && bun run dev`
+- For web development with hot reload, the optional Vite dev server proxies to the same Rust server on port 18427.
 - macOS: `cd apple && swift run VacayMac`
 - iOS: `cd apple && xcodegen generate`, then open `VacayAuction.xcodeproj` and run on a simulator
 - Windows: see `windows/README.md`
@@ -71,9 +71,28 @@ The clients are meant to be thin. `GET /api/rounds/{id}` (and every action that 
 
 The backend also runs the turn clock: every 30 seconds, and before serving or changing a round, it skips anyone whose time ran out. The clock starts when someone is up, starts again when their bid is returned, and stops while their bid waits on the manager. A skipped person can still bid late, in an open or closed round, from whatever is left.
 
-Clients keep only what is local to the screen: the days being picked, layout, icons and colours. To change wording or who may do what, edit `view.rs`, not the clients. The web and Apple apps work this way; the Windows app still computes its own and ignores the new fields.
+Web, Apple and Windows use the Rust round view for status messages, bidding order, manager reviews, available actions and date ranges. Edit `backend/src/view.rs` to change those decisions across clients. The signed-in home opens the active bidding year, then the latest closed year. Managers can also select drafts and add a vacation year in Settings or during first-year setup. The year picker appears when multiple years are visible.
 
-Both apps use the Apple system palette (blue for action, green approved, orange returned or partly taken, purple awaiting approval, grey for waiting and full). The web values are at the top of `web/src/styles.css`.
+The clients handle navigation, native controls and in-progress date selection. The profile picker uses the same illustration on all three platforms, served by Rust at `/art/lake.jpg`.
+
+## Screen baseline
+
+| Screen or state | What the user sees |
+| --- | --- |
+| Profile picker | Lake artwork, **Choose your profile**, names, rank or manager role. |
+| Year home | The active year or latest closed year. Managers without a year see **Add vacation year**. Staff see **Bidding hasn’t opened**. |
+| Waiting and bidding | Rust supplies the queue position, whose turn it is, the deadline when one applies, and the submit action. The selection counter reads **0 of 20 selected** for a 20-day allowance. |
+| Pending and approved | Pending shows the requested dates and **Withdraw bid**. Approval names the date or range. Separate ranges appear under **Your days off**, beside the team calendar button. |
+| Returned or late bid | A returned bid shows the manager’s note and lets the bidder revise their dates. A skipped bidder sees **You can bid late**. Time remaining is shown while a turn clock is running. |
+| Rules and team calendar | **Round rules** opens at the start of a bidder’s turn. The calendar marks **Your days** or **Requested** and shows the visible month’s weeks. Names follow the year’s privacy setting. |
+| Manager review | **Approve** or **Request changes**. The latter shows the person, dates and **What needs to change?** The action is **Send**. |
+| Manager setup | **Add vacation year**, **Name (optional)**, **Year**, **People off per day**. **Open bidding** explains that the first turn starts and year settings lock. |
+| Draft settings and date limits | **Edit settings** and **Add vacation year** use the same field names. A date-specific limit has a start date, end date, number of people off and optional label. |
+| Staff directory | **Add staff** uses **Name**, **Email**, **Seniority rank** and **Vacation days**. |
+
+Run `python3 scripts/check_client_copy.py` to check shared screen labels and local server defaults. The Rust view tests cover the wording for bidding states.
+
+Web and Apple also support editing draft settings, approval mode, turn limits, calendar privacy and date-specific limits. Windows currently offers the basic creation form. On web, **Settings → Add to your calendar** offers **Subscribe** and **Copy link** for a private feed. These are feature differences across clients.
 
 ## Calendar feed
 

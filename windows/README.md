@@ -1,11 +1,9 @@
 # Vacay Auction: Windows client (WinUI 3)
 
 Native Windows desktop frontend for the vacation-bidding prototype. Talks to the
-Rust backend over its JSON API (default `http://localhost:8080`).
+Rust backend over its JSON API (default `http://localhost:18427`).
 
-> **This code has never been compiled.** It was written on a Mac with no .NET
-> SDK. Expect a few small fixes on the first build; see "If the first build
-> fails" below.
+> The Core project builds on macOS. The full WinUI build and visual checks require Windows.
 
 ## Prerequisites
 
@@ -17,7 +15,7 @@ Rust backend over its JSON API (default `http://localhost:8080`).
     components), or
   - just the .NET 8 SDK: the Windows App SDK comes from NuGet
     (`Microsoft.WindowsAppSDK` 1.5), restored automatically by `dotnet build`.
-- The backend running (see `../backend`), listening on `http://localhost:8080`.
+- The backend running (see `../backend`), listening on `http://localhost:18427`.
 
 The app is **unpackaged** (`WindowsPackageType=None`) and bundles the Windows
 App SDK runtime (`WindowsAppSDKSelfContained=true`), so there is no MSIX,
@@ -42,7 +40,7 @@ To point at a different backend, set `VACAY_API_URL` before launching, or edit
 the **Server** box on the sign-in screen and click **Connect**:
 
 ```powershell
-$env:VACAY_API_URL = "http://192.168.1.20:8080"
+$env:VACAY_API_URL = "http://192.168.1.20:18427"
 dotnet run --project VacayAuction.App -p:Platform=x64
 ```
 
@@ -63,24 +61,17 @@ VacayAuction.App/           WinUI 3 app (net8.0-windows10.0.19041.0, unpackaged)
   AppServices.cs            shared Session, root frame
   Pages/LoginPage           "Who are you?" picker (GET /api/staff)
   Pages/ShellPage           NavigationView: Rounds, Staff (managers), Switch user
-  Pages/RoundsPage          rounds list + create round (manager)
+  Pages/RoundsPage          bidding home, year picker and manager setup
   Pages/RoundDetailPage     queue, manager actions, day picker, 5-second polling
   Pages/StaffPage           staff list + add staff (manager)
 ```
 
 ## Using it
 
-1. Pick who you are. There are no passwords; every request sends `X-Staff-Id`.
-2. **Manager:** create a round, open it, then watch the seniority queue. When the
-   current person submits, their days show under *Manager actions*:
-   **Approve**, or **Return with note**. **Skip current person** moves past
-   someone who isn't responding.
-3. **Staff:** open the round. The banner says where you stand ("You're up",
-   "N people ahead of you", "Waiting on manager", "Returned: ...", "Approved").
-   When it's your turn, pick days on the calendar (full days are greyed out,
-   limited to your allotment and the round's year) and **Submit bid**.
-4. The round screen refreshes every 5 seconds; **Refresh** forces it.
-5. **Switch user** (bottom of the left pane) returns to the picker.
+1. Choose a profile. This prototype identifies the caller with `X-Staff-Id`.
+2. Managers can create and open rounds, approve bids, request changes with a note, and skip a turn.
+3. Staff can check their place in the bidding order, select dates, withdraw a pending bid, or bid late after a skipped turn.
+4. The round screen refreshes every five seconds. **Switch profile** returns to the picker.
 
 ## If the first build fails
 
