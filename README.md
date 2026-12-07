@@ -36,7 +36,19 @@ Other clients:
 
 ## API
 
-Base path `/api`, JSON, snake_case. Every call except `GET /api/staff` needs an `X-Staff-Id` header. Errors come back as `{ "error": "message" }`.
+Base path `/api`, JSON, snake_case. Every call except `GET /api/staff` and `POST /api/join` needs an `X-Staff-Id` header. When the manager has set a passcode, manager calls also need `X-Staff-Passcode`. Errors come back as `{ "error": "message" }`.
+
+## Signing in
+
+There are no passwords for staff: you pick your profile on the sign-in screen. Two
+informal layers narrow that down:
+
+- **Joining** — "Add my name" on the sign-in screen asks the manager to add you.
+  You only appear (and can sign in) after the manager approves you in the staff
+  directory, where requests show under "Waiting for you".
+- **Manager passcode** — the manager can set a passcode in Settings. Once set,
+  signing in as the manager asks for it, and the server rejects every manager
+  call without it.
 
 | Method and path | Who | Does |
 | --- | --- | --- |

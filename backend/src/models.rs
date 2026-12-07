@@ -13,12 +13,40 @@ pub struct Staff {
     pub seniority_rank: i64,
     pub allotment_days: i64,
     pub role: String,
+    /// "active" | "pending". A pending row is a join request, not a person in the app.
+    #[serde(skip)]
+    pub status: String,
+    /// SHA-256 of the manager's passcode; never sent to clients.
+    #[serde(skip)]
+    pub passcode_hash: Option<String>,
 }
 
 impl Staff {
     pub fn is_manager(&self) -> bool {
         self.role == ROLE_MANAGER
     }
+}
+
+/// Someone asking to be added to the list, waiting on the manager.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct JoinRequest {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewJoin {
+    pub name: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+/// Set (or clear, with null/empty) the manager's sign-in passcode.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PasscodeRequest {
+    #[serde(default)]
+    pub passcode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

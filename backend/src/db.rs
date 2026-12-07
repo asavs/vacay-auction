@@ -12,7 +12,11 @@ CREATE TABLE IF NOT EXISTS staff (
     seniority_rank  INTEGER NOT NULL,
     allotment_days  INTEGER NOT NULL,
     role            TEXT    NOT NULL CHECK (role IN ('manager', 'staff')),
-    feed_token      TEXT
+    feed_token      TEXT,
+    -- 'active' people appear in the app; a 'pending' join request waits on the manager.
+    status          TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending')),
+    -- SHA-256 of the manager's passcode; NULL means sign-in needs no passcode.
+    passcode_hash   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS rounds (
@@ -66,6 +70,8 @@ CREATE TABLE IF NOT EXISTS round_limits (
 /// Columns added after the first release, so older databases get them on open.
 const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("staff", "feed_token", "TEXT"),
+    ("staff", "status", "TEXT NOT NULL DEFAULT 'active'"),
+    ("staff", "passcode_hash", "TEXT"),
     ("rounds", "approval", "TEXT NOT NULL DEFAULT 'manager'"),
     ("rounds", "show_names", "INTEGER NOT NULL DEFAULT 0"),
     ("rounds", "turn_hours", "INTEGER"),

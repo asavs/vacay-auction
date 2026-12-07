@@ -14,6 +14,7 @@ pub enum Error {
     NotFound(String),
     BadRequest(String),
     Forbidden(String),
+    Unauthorized(String),
     Conflict(String),
     Db(rusqlite::Error),
 }
@@ -27,7 +28,8 @@ impl From<rusqlite::Error> for Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::NotFound(m) | Error::BadRequest(m) | Error::Forbidden(m) | Error::Conflict(m) => {
+            Error::NotFound(m) | Error::BadRequest(m) | Error::Forbidden(m) | Error::Unauthorized(m)
+            | Error::Conflict(m) => {
                 f.write_str(m)
             }
             Error::Db(e) => write!(f, "database error: {e}"),
@@ -47,7 +49,11 @@ pub fn parse_stamp(s: &str) -> Option<DateTime<Utc>> {
 
 // ---------------------------------------------------------------- staff
 
-const STAFF_COLS: &str = "id, name, email, seniority_rank, allotment_days, role";
+const STAFF_COLS: &str =
+    "id, name, email, seniority_rank, allotment_days, role, status, passcode_hash";
+
+/// Vacation days a person starts with until the manager adjusts them.
+const DEFAULT_ALLOTMENT_DAYS: i64 = 20;
 
 fn staff_from_row(r: &Row) -> rusqlite::Result<Staff> {
     Ok(Staff {
@@ -57,12 +63,16 @@ fn staff_from_row(r: &Row) -> rusqlite::Result<Staff> {
         seniority_rank: r.get(3)?,
         allotment_days: r.get(4)?,
         role: r.get(5)?,
+        status: r.get(6)?,
+        passcode_hash: r.get(7)?,
     })
 }
 
+/// Everyone who can use the app. Pending join requests are not included.
 pub fn list_staff(conn: &Connection) -> Result<Vec<Staff>> {
-    let mut stmt =
-        conn.prepare(&format!("SELECT {STAFF_COLS} FROM staff ORDER BY seniority_rank, id"))?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {STAFF_COLS} FROM staff WHERE status = 'active' ORDER BY seniority_rank, id"
+    ))?;
     let rows = stmt.query_map([], staff_from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -71,6 +81,100 @@ pub fn get_staff(conn: &Connection, id: i64) -> Result<Option<Staff>> {
     Ok(conn
         .query_row(&format!("SELECT {STAFF_COLS} FROM staff WHERE id = ?1"), [id], staff_from_row)
         .optional()?)
+}
+
+/// Resolve the `X-Staff-Id` caller: the profile must be active, and a manager
+/// whose passcode is set must send it too. Every rejected case is 401.
+pub fn authenticate(conn: &Connection, id: i64, passcode: Option<&str>) -> Result<Staff> {
+    let staff = get_staff(conn, id)?
+        .ok_or_else(|| Error::Unauthorized("unknown staff id".into()))?;
+    if staff.status != "active" {
+        return Err(Error::Unauthorized("this profile is waiting for the manager to approve it".into()));
+    }
+    if let Some(hash) = staff.passcode_hash.as_deref() {
+        let given = passcode.map(str::trim).filter(|p| !p.is_empty()).map(sha256_hex);
+        if given.as_deref() != Some(hash) {
+            return Err(Error::Unauthorized("manager passcode required".into()));
+        }
+    }
+    Ok(staff)
+}
+
+fn sha256_hex(s: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(s.as_bytes());
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Set the manager's sign-in passcode; `None` or an empty string clears it.
+pub fn set_manager_passcode(conn: &Connection, staff_id: i64, passcode: Option<&str>) -> Result<()> {
+    let staff = get_staff(conn, staff_id)?
+        .ok_or_else(|| Error::NotFound("staff not found".into()))?;
+    if !staff.is_manager() {
+        return Err(Error::Forbidden("Only the manager can set a passcode.".into()));
+    }
+    let hash = passcode.map(str::trim).filter(|p| !p.is_empty()).map(sha256_hex);
+    conn.execute("UPDATE staff SET passcode_hash = ?1 WHERE id = ?2", params![hash, staff_id])?;
+    Ok(())
+}
+
+/// Join requests waiting for the manager, oldest first.
+pub fn list_join_requests(conn: &Connection) -> Result<Vec<JoinRequest>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, email FROM staff WHERE status = 'pending' ORDER BY id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(JoinRequest { id: r.get(0)?, name: r.get(1)?, email: r.get(2)? })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Ask to be added to the list. No identity needed; the manager decides.
+pub fn request_to_join(conn: &Connection, new: NewJoin) -> Result<JoinRequest> {
+    let name = new.name.trim();
+    if name.is_empty() {
+        return Err(Error::BadRequest("Enter your name.".into()));
+    }
+    let email = new.email.trim();
+    if !email.is_empty() {
+        let on_list: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM staff WHERE status = 'active' AND lower(email) = lower(?1))",
+            [email], |r| r.get(0),
+        )?;
+        if on_list {
+            return Err(Error::Conflict("That email is already on the list.".into()));
+        }
+        let waiting: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM staff WHERE status = 'pending' AND lower(email) = lower(?1))",
+            [email], |r| r.get(0),
+        )?;
+        if waiting {
+            return Err(Error::Conflict("You already asked to join — the manager will confirm it.".into()));
+        }
+    }
+    let rank: i64 = conn.query_row("SELECT COALESCE(MAX(seniority_rank), 0) + 1 FROM staff", [], |r| r.get(0))?;
+    conn.execute(
+        "INSERT INTO staff (name, email, seniority_rank, allotment_days, role, status)
+         VALUES (?1, ?2, ?3, ?4, 'staff', 'pending')",
+        params![name, email, rank, DEFAULT_ALLOTMENT_DAYS],
+    )?;
+    Ok(JoinRequest { id: conn.last_insert_rowid(), name: name.to_string(), email: email.to_string() })
+}
+
+pub fn approve_join(conn: &Connection, id: i64) -> Result<Staff> {
+    let changed = conn.execute("UPDATE staff SET status = 'active' WHERE id = ?1 AND status = 'pending'", [id])?;
+    if changed == 0 {
+        return Err(Error::NotFound("no join request with that id".into()));
+    }
+    get_staff(conn, id)?.ok_or_else(|| Error::NotFound("staff not found".into()))
+}
+
+pub fn reject_join(conn: &Connection, id: i64) -> Result<()> {
+    let changed = conn.execute("DELETE FROM staff WHERE id = ?1 AND status = 'pending'", [id])?;
+    if changed == 0 {
+        return Err(Error::NotFound("no join request with that id".into()));
+    }
+    Ok(())
 }
 
 pub fn create_staff(conn: &Connection, new: NewStaff) -> Result<Staff> {
@@ -822,6 +926,88 @@ mod tests {
 
     fn state_of(detail: &RoundDetail, staff_id: i64) -> String {
         detail.queue.iter().find(|q| q.staff.id == staff_id).unwrap().state.clone()
+    }
+
+    #[test]
+    fn join_requests_wait_for_the_manager() {
+        let (conn, _, _) = setup();
+        let request = request_to_join(&conn, NewJoin {
+            name: "  Dana White ".into(), email: "dana@example.org".into(),
+        }).unwrap();
+        assert_eq!(request.name, "Dana White");
+
+        // Not on the list, and cannot sign in until approved.
+        assert!(list_staff(&conn).unwrap().iter().all(|s| s.id != request.id));
+        assert!(matches!(authenticate(&conn, request.id, None), Err(Error::Unauthorized(_))));
+
+        // The manager sees it, approves it, and the person joins the queue.
+        assert_eq!(list_join_requests(&conn).unwrap(), vec![request.clone()]);
+        let staff = approve_join(&conn, request.id).unwrap();
+        assert_eq!(staff.id, request.id);
+        assert_eq!(staff.seniority_rank, 7); // one past the most junior seeded person
+        assert_eq!(staff.allotment_days, DEFAULT_ALLOTMENT_DAYS);
+        assert!(list_join_requests(&conn).unwrap().is_empty());
+        assert_eq!(authenticate(&conn, request.id, None).unwrap().id, request.id);
+    }
+
+    #[test]
+    fn a_rejected_join_request_disappears() {
+        let (conn, _, _) = setup();
+        let request = request_to_join(&conn, NewJoin { name: "Dana".into(), email: String::new() }).unwrap();
+        reject_join(&conn, request.id).unwrap();
+        assert!(list_join_requests(&conn).unwrap().is_empty());
+        assert!(matches!(get_staff(&conn, request.id), Ok(None)));
+        assert!(matches!(reject_join(&conn, request.id), Err(Error::NotFound(_))));
+        // Approving an already-decided request fails the same way.
+        assert!(matches!(approve_join(&conn, request.id), Err(Error::NotFound(_))));
+    }
+
+    #[test]
+    fn duplicate_join_requests_are_turned_away() {
+        let (conn, _, _) = setup();
+        request_to_join(&conn, NewJoin { name: "Dana".into(), email: "dana@example.org".into() }).unwrap();
+        let again = request_to_join(&conn, NewJoin { name: "Dana".into(), email: "Dana@example.org".into() });
+        assert!(matches!(again, Err(Error::Conflict(_))));
+
+        // An email already on the list is refused too.
+        let known = request_to_join(&conn, NewJoin { name: "Dana".into(), email: "avery.chen@example.org".into() });
+        assert!(matches!(known, Err(Error::Conflict(_))));
+    }
+
+    #[test]
+    fn a_manager_passcode_guards_manager_calls() {
+        let (conn, _, _) = setup();
+        let manager = list_staff(&conn).unwrap().into_iter().find(|s| s.is_manager()).unwrap();
+
+        // Before a passcode is set, no passcode is needed.
+        assert!(authenticate(&conn, manager.id, None).is_ok());
+
+        set_manager_passcode(&conn, manager.id, Some("correct horse")).unwrap();
+        assert!(matches!(authenticate(&conn, manager.id, None), Err(Error::Unauthorized(_))));
+        assert!(matches!(authenticate(&conn, manager.id, Some("wrong")), Err(Error::Unauthorized(_))));
+        assert_eq!(authenticate(&conn, manager.id, Some("correct horse")).unwrap().id, manager.id);
+
+        // Staff are never asked for one, even while a passcode is set.
+        let staff = list_staff(&conn).unwrap().into_iter().find(|s| !s.is_manager()).unwrap();
+        assert!(authenticate(&conn, staff.id, None).is_ok());
+
+        // Only the manager can set one, and an empty string clears it.
+        assert!(matches!(
+            set_manager_passcode(&conn, staff.id, Some("nope")), Err(Error::Forbidden(_))
+        ));
+        set_manager_passcode(&conn, manager.id, Some("   ")).unwrap();
+        assert!(authenticate(&conn, manager.id, None).is_ok());
+    }
+
+    #[test]
+    fn approved_people_appear_in_the_bidding_queue() {
+        let (conn, round, staff) = setup();
+        let request = request_to_join(&conn, NewJoin { name: "Dana".into(), email: String::new() }).unwrap();
+        approve_join(&conn, request.id).unwrap();
+        let detail = round_detail(&conn, round).unwrap();
+        let queue_ids: Vec<i64> = detail.queue.iter().map(|q| q.staff.id).collect();
+        assert!(queue_ids.contains(&request.id));
+        assert!(queue_ids.len() == staff.len() + 1);
     }
 
     #[test]

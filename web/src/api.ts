@@ -1,12 +1,13 @@
 // Typed API client. Every backend call goes through here, so the base path and
-// the prototype auth header (X-Staff-Id) live in exactly one place.
+// the prototype auth headers (X-Staff-Id, X-Staff-Passcode) live in exactly one place.
 
-import type { Bid, IsoDate, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff, YearHomeData } from "./types";
+import type { Bid, IsoDate, JoinRequest, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff, YearHomeData } from "./types";
 
 // Relative: same origin in production (backend serves dist/ at /),
 // proxied to http://localhost:18427 by the Vite dev server.
 const BASE = "/api";
 const STORAGE_KEY = "vacay.staffId";
+const PASSCODE_KEY = "vacay.managerPasscode";
 
 export class ApiError extends Error {
   readonly status: number; // 0 = network failure
@@ -17,9 +18,10 @@ export class ApiError extends Error {
   }
 }
 
-// ---- current user (prototype auth: an id remembered in localStorage) ----
+// ---- current user (prototype auth: an id + manager passcode remembered locally) ----
 
 let currentStaffId: number | null = null;
+let currentPasscode: string | null = null;
 
 export function getStoredStaffId(): number | null {
   try {
@@ -41,17 +43,37 @@ export function setStaffId(id: number | null): void {
   }
 }
 
+export function loadPasscode(): void {
+  try { currentPasscode = localStorage.getItem(PASSCODE_KEY); } catch { currentPasscode = null; }
+}
+
+/** Remember (or clear, with null) the manager passcode to send with requests. */
+export function setPasscode(passcode: string | null): void {
+  currentPasscode = passcode;
+  try {
+    if (passcode == null) localStorage.removeItem(PASSCODE_KEY);
+    else localStorage.setItem(PASSCODE_KEY, passcode);
+  } catch {
+    /* storage unavailable: keep it in memory only */
+  }
+}
+
+/** True when the server turned us away for want of a manager passcode. */
+export function isPasscodeError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401 && err.message === "manager passcode required";
+}
+
 // ---- core request ----
 
 type Method = "GET" | "POST" | "PUT";
 
-async function request<T>(method: Method, path: string, body?: unknown, auth = true, asStaffId?: number): Promise<T> {
+async function request<T>(method: Method, path: string, body?: unknown, auth = true): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  // `asStaffId` lets a screen with no signed-in identity (the picker) act as a staff
-  // member explicitly; everything else uses the remembered id.
-  const staffId = asStaffId ?? currentStaffId;
-  if (auth && staffId != null) headers["X-Staff-Id"] = String(staffId);
+  if (auth && currentStaffId != null) {
+    headers["X-Staff-Id"] = String(currentStaffId);
+    if (currentPasscode) headers["X-Staff-Passcode"] = currentPasscode;
+  }
 
   let res: Response;
   try {
@@ -86,7 +108,12 @@ async function request<T>(method: Method, path: string, body?: unknown, auth = t
 
 export const api = {
   listStaff: () => request<Staff[]>("GET", "/staff", undefined, false),
-  createStaff: (staff: NewStaff, asStaffId?: number) => request<Staff>("POST", "/staff", staff, true, asStaffId),
+  createStaff: (staff: NewStaff) => request<Staff>("POST", "/staff", staff),
+  join: (request_: { name: string; email: string }) => request<JoinRequest>("POST", "/join", request_, false),
+  listJoinRequests: () => request<JoinRequest[]>("GET", "/join-requests"),
+  approveJoin: (id: number) => request<Staff>("POST", `/join-requests/${id}/approve`),
+  rejectJoin: (id: number) => request<boolean>("POST", `/join-requests/${id}/reject`),
+  setMyPasscode: (passcode: string | null) => request<boolean>("PUT", "/me/passcode", { passcode }),
   me: () => request<Staff>("GET", "/me"),
   myFeed: () => request<{ path: string; scope: "personal" | "unit" }>("GET", "/me/feed"),
 

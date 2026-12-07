@@ -26,8 +26,33 @@ To start over, stop the server and delete the database file.
 
 ## Auth (prototype)
 
-Send `X-Staff-Id: <id>` on every request except `GET /api/staff`.
+Send `X-Staff-Id: <id>` on every request except `GET /api/staff` and `POST /api/join`.
 Missing or unknown id: 401. Manager-only endpoint as non-manager: 403.
+
+Two informal layers sit on top of that:
+
+- **Join requests.** `POST /api/join` takes `{ "name", "email" }` from anyone and
+  stores a *pending* profile. Pending profiles do not appear in `GET /api/staff`
+  and cannot sign in (401). The manager lists them with `GET /api/join-requests`
+  and settles each with `POST /api/join-requests/{id}/approve` or `.../reject`.
+  Approved people start at the most junior rank + 1 with 20 vacation days.
+- **Manager passcode.** `PUT /api/me/passcode` with `{ "passcode": "..." }`
+  (manager only) sets it; `null` or an empty string clears it. Once set, every
+  request from the manager must also send `X-Staff-Passcode: <passcode>`, and a
+  missing or wrong one is 401 `"manager passcode required"`. It is stored as a
+  SHA-256 hash. There is still no per-person credential for staff: they sign in
+  by picking their name, so treat this as friction, not authentication.
+
+## Endpoints added for joining
+
+| Call | Who | What |
+| --- | --- | --- |
+| `POST /api/join` | anyone | ask to be added (201 with the request) |
+| `GET /api/join-requests` | manager | pending requests, oldest first |
+| `POST /api/join-requests/{id}/approve` | manager | make the person active |
+| `POST /api/join-requests/{id}/reject` | manager | delete the request |
+| `PUT /api/me/passcode` | manager | set or clear the passcode |
+
 
 ## Status codes
 

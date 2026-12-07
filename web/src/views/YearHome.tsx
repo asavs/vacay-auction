@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, errorMessage } from "../api";
+import { api, errorMessage, setPasscode } from "../api";
 import { CalendarFeed } from "../components/CalendarFeed";
+import { Field } from "../components/Field";
 import { RoundSettingsSheet } from "../components/RoundSettingsSheet";
 import { BackButton, SettingsNav } from "../components/Toolbar";
+import { useFlash } from "../flash";
 import { navigate } from "../nav";
 import type { Staff, YearHomeData } from "../types";
 import { RoundView } from "./RoundView";
@@ -10,10 +12,12 @@ import { RoundView } from "./RoundView";
 export function YearHome({ me, requestedId, settings, onSwitchProfile }: {
   me: Staff; requestedId?: number; settings: boolean; onSwitchProfile: () => void;
 }) {
+  const { showMessage, showError } = useFlash();
   const [home, setHome] = useState<YearHomeData | null>(null);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [passcodeDraft, setPasscodeDraft] = useState("");
 
   useEffect(() => {
     let current = true;
@@ -40,6 +44,17 @@ export function YearHome({ me, requestedId, settings, onSwitchProfile }: {
   const addYear = home?.next_year != null && (
     <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>Add vacation year</button>
   );
+
+  const savePasscode = async (next: string | null) => {
+    try {
+      await api.setMyPasscode(next);
+      setPasscode(next);
+      setPasscodeDraft("");
+      showMessage(next ? "Manager passcode saved." : "Manager passcode turned off.", "success");
+    } catch (err) {
+      showError(err);
+    }
+  };
   return <>
     {!settings && <SettingsNav>
       {home && home.years.length > 1 && (
@@ -60,6 +75,21 @@ export function YearHome({ me, requestedId, settings, onSwitchProfile }: {
       {me.role === "manager" && <section className="group">
         <h2>Team</h2>
         <div className="row"><a className="btn" href="#/staff">Staff directory</a>{addYear}</div>
+      </section>}
+      {me.role === "manager" && <section className="group">
+        <h2>Manager passcode</h2>
+        <p className="muted">Asked for whenever someone signs in as the manager. Leave empty to turn it off.</p>
+        <div className="list form-list">
+          <Field label="Passcode">
+            <input type="password" autoComplete="new-password" value={passcodeDraft}
+              onChange={(e) => setPasscodeDraft(e.target.value)} />
+          </Field>
+        </div>
+        <div className="row">
+          <button type="button" className="btn btn-primary" disabled={!passcodeDraft.trim()}
+            onClick={() => void savePasscode(passcodeDraft)}>Save passcode</button>
+          <button type="button" className="btn" onClick={() => void savePasscode(null)}>Turn off</button>
+        </div>
       </section>}
       <CalendarFeed me={me} />
     </> : !home ? (!error && <p className="muted">Loading vacation year…</p>) : chosen == null ? (

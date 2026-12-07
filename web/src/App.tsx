@@ -3,7 +3,7 @@
 // Routes:  #/  bidding home   ·   #/rounds/:id  selected year   ·   #/settings  settings   ·   #/staff  staff admin (manager)
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, errorMessage, getStoredStaffId, setStaffId } from "./api";
+import { api, ApiError, errorMessage, getStoredStaffId, loadPasscode, setPasscode, setStaffId } from "./api";
 import { useFlash } from "./flash";
 import { navigate } from "./nav";
 import type { Staff } from "./types";
@@ -29,33 +29,42 @@ type Auth =
 
 export function App() {
   const hash = useHash();
-  const { showError, hide } = useFlash();
+  const { hide } = useFlash();
   const [auth, setAuth] = useState<Auth>(() => (getStoredStaffId() == null ? { kind: "picker" } : { kind: "loading" }));
 
-  const signIn = useCallback(async (fromPicker: boolean) => {
-    try {
-      const me = await api.me();
-      if (fromPicker) navigate("#/");
-      setAuth({ kind: "signed-in", me });
-    } catch (err) {
-      if (err instanceof ApiError && err.status !== 0) {
-        // Unknown or rejected id: forget it and ask again.
-        setStaffId(null);
-        setAuth({ kind: "picker" });
-        if (fromPicker) showError(err);
-      } else {
-        setAuth({ kind: "error", message: errorMessage(err) });
-      }
-    }
-  }, [showError]);
+  // Sign in from a picked profile. A passcode is optional: the server asks for
+  // one (401 "manager passcode required") only if that manager set one.
+  const choose = useCallback(async (s: Staff, passcode?: string) => {
+    setStaffId(s.id);
+    if (passcode !== undefined) setPasscode(passcode.trim() ? passcode.trim() : null);
+    const me = await api.me();
+    navigate("#/");
+    setAuth({ kind: "signed-in", me });
+  }, []);
 
+  // Resume a remembered profile, remembering its passcode too.
   useEffect(() => {
+    loadPasscode();
     const stored = getStoredStaffId();
     if (stored != null) {
       setStaffId(stored);
-      void signIn(false);
+      void (async () => {
+        try {
+          const me = await api.me();
+          setAuth({ kind: "signed-in", me });
+        } catch (err) {
+          if (err instanceof ApiError && err.status !== 0) {
+            // Unknown id, or a passcode that no longer matches: start over.
+            setStaffId(null);
+            setPasscode(null);
+            setAuth({ kind: "picker" });
+          } else {
+            setAuth({ kind: "error", message: errorMessage(err) });
+          }
+        }
+      })();
     }
-  }, [signIn]);
+  }, []);
 
   // Clear stale messages and jump to top on navigation.
   useEffect(() => {
@@ -65,6 +74,7 @@ export function App() {
 
   const switchUser = () => {
     setStaffId(null);
+    setPasscode(null);
     navigate("#/");
     setAuth({ kind: "picker" });
   };
@@ -75,7 +85,7 @@ export function App() {
   if (auth.kind === "picker") {
     return (
       <main className={hash === "#/settings" ? "page" : "page picker-page"}>
-        <Picker settings={hash === "#/settings"} onPick={async (s) => { setStaffId(s.id); await signIn(true); }} />
+        <Picker settings={hash === "#/settings"} onPick={choose} />
       </main>
     );
   }
@@ -86,7 +96,7 @@ export function App() {
           <h2>Couldn’t load your profile</h2>
           <p className="muted">{auth.message}</p>
           <div className="row">
-            <button type="button" className="btn btn-primary" onClick={() => { setAuth({ kind: "loading" }); void signIn(false); }}>Try again</button>
+            <button type="button" className="btn btn-primary" onClick={() => location.reload()}>Try again</button>
             <button type="button" className="btn" onClick={switchUser}>Choose another profile</button>
           </div>
         </div>

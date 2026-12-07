@@ -1,20 +1,30 @@
 // "Who are you?" screen (prototype sign-in from GET /api/staff).
+// A manager whose passcode is set is asked for it here; anyone else can join the
+// list, which waits for the manager's approval.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage } from "../api";
-import { AddStaffSheet } from "../components/AddStaffSheet";
+import { api, errorMessage, isPasscodeError } from "../api";
+import { Field } from "../components/Field";
 import { Icon } from "../components/Icon";
+import { JoinSheet } from "../components/JoinSheet";
+import { Sheet } from "../components/Sheet";
 import { BackButton, SettingsNav } from "../components/Toolbar";
 import { useFlash } from "../flash";
 import { navigate } from "../nav";
 import type { Staff } from "../types";
 
-export function Picker({ onPick, settings }: { settings: boolean; onPick: (s: Staff) => Promise<void> }) {
-  const { showMessage } = useFlash();
+export function Picker({ onPick, settings }: {
+  settings: boolean;
+  onPick: (s: Staff, passcode?: string) => Promise<void>;
+}) {
+  const { showMessage, showError } = useFlash();
   const [staff, setStaff] = useState<Staff[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [passcodeFor, setPasscodeFor] = useState<Staff | null>(null);
+  const [passcode, setPasscodeInput] = useState("");
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -31,9 +41,29 @@ export function Picker({ onPick, settings }: { settings: boolean; onPick: (s: St
 
   useEffect(() => { void load(); }, [load]);
 
-  const pick = async (s: Staff) => {
+  const pick = async (s: Staff, withPasscode?: string) => {
     setBusy(true);
-    try { await onPick(s); } finally { setBusy(false); }
+    try {
+      await onPick(s, withPasscode);
+    } catch (err) {
+      if (withPasscode === undefined && isPasscodeError(err)) {
+        setPasscodeInput("");
+        setPasscodeError(null);
+        setPasscodeFor(s);
+      } else if (withPasscode !== undefined && isPasscodeError(err)) {
+        setPasscodeError("That passcode didn’t match. Try again.");
+      } else {
+        showError(err);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPasscode = async () => {
+    if (!passcodeFor) return;
+    setPasscodeError(null);
+    await pick(passcodeFor, passcode);
   };
 
   if (settings) {
@@ -83,22 +113,35 @@ export function Picker({ onPick, settings }: { settings: boolean; onPick: (s: St
                   {s.role === "manager" && <span className="pill manager-badge">Manager</span>}
                 </button>
               ))}
-              <button type="button" className="list-item add-person" onClick={() => setAdding(true)}>
+              <button type="button" className="list-item add-person" onClick={() => setJoining(true)}>
                 <Icon name="plus" className="item-icon" size={22} />
-                <span className="item-main"><strong>Add person</strong></span>
+                <span className="item-main">
+                  <strong>Add my name</strong>
+                  <span className="muted small">Your manager approves new people</span>
+                </span>
               </button>
             </>
           )}
         </div>
       </section>
     </div>
-    <AddStaffSheet open={adding} onClose={() => setAdding(false)}
-      suggestedRank={Math.max(0, ...(staff ?? []).map((s) => s.seniority_rank)) + 1}
-      asStaffId={staff?.find((s) => s.role === "manager")?.id}
-      onAdded={async (created) => {
-        showMessage(`Added ${created.name}.`, "success");
-        setAdding(false);
-        await load();
+
+    <JoinSheet open={joining} onClose={() => setJoining(false)}
+      onSent={(name) => {
+        setJoining(false);
+        showMessage(`Sent. ${name} will appear once the manager approves.`, "success");
       }} />
+
+    <Sheet title="Manager passcode" open={passcodeFor != null}
+      onClose={() => setPasscodeFor(null)} confirmLabel="Sign in" onConfirm={submitPasscode} confirmDisabled={busy}>
+      <div className="list form-list">
+        <p className="list-padded muted">Manager access needs the passcode.</p>
+        {passcodeError && <p className="list-padded error-text" role="alert">{passcodeError}</p>}
+        <Field label="Passcode">
+          <input type="password" autoComplete="current-password" autoFocus
+            value={passcode} onChange={(e) => setPasscodeInput(e.target.value)} />
+        </Field>
+      </div>
+    </Sheet>
   </>;
 }
