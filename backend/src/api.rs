@@ -101,6 +101,17 @@ impl IntoResponse for ApiError {
 
 type ApiResult<T> = Result<T, ApiError>;
 
+/// Write one line to the activity log. Logging never fails the caller's request.
+fn record(st: &AppState, actor_id: Option<i64>, actor_name: &str, action: &str, summary: impl Into<String>, round_id: Option<i64>) {
+    if let Err(e) = st.with_db(|c| bidding::log_event(c, actor_id, actor_name, action, summary, round_id)) {
+        eprintln!("activity log failed: {}", e.message);
+    }
+}
+
+fn record_actor(st: &AppState, actor: &Staff, action: &str, summary: impl Into<String>, round_id: Option<i64>) {
+    record(st, Some(actor.id), &actor.name, action, summary, round_id);
+}
+
 // ---------------------------------------------------------------- auth
 
 /// The caller, identified by the `X-Staff-Id` header. Missing/unknown → 401.
@@ -142,6 +153,8 @@ impl FromRequestParts<AppState> for Caller {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/staff", get(list_staff).post(create_staff))
+        .route("/staff/{id}", axum::routing::put(update_staff).delete(delete_staff))
+        .route("/events", get(list_events))
         .route("/join", post(join))
         .route("/join-requests", get(list_join_requests))
         .route("/join-requests/{id}/approve", post(approve_join))
@@ -175,7 +188,42 @@ async fn create_staff(
     caller.require_manager()?;
     let Json(body) = body?;
     let staff = st.with_db(|c| bidding::create_staff(c, body))?;
+    record_actor(&st, &caller.0, "staff.added", format!("Added {} to the list.", staff.name), None);
     Ok((StatusCode::CREATED, Json(staff)))
+}
+
+async fn update_staff(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+    body: Result<Json<StaffUpdate>, JsonRejection>,
+) -> ApiResult<Json<Staff>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    let Json(body) = body?;
+    let staff = st.with_db(|c| bidding::update_staff(c, id, body))?;
+    record_actor(&st, &caller.0, "staff.updated", format!("Changed {}’s details.", staff.name), None);
+    Ok(Json(staff))
+}
+
+async fn delete_staff(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<bool>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    let staff = st.with_db(|c| bidding::delete_staff(c, id, caller.0.id))?;
+    record_actor(&st, &caller.0, "staff.removed", format!("Removed {} from the list.", staff.name), None);
+    Ok(Json(true))
+}
+
+async fn list_events(
+    State(st): State<AppState>,
+    caller: Caller,
+) -> ApiResult<Json<Vec<Event>>> {
+    caller.require_manager()?;
+    st.with_db(|c| bidding::list_events(c, 200)).map(Json)
 }
 
 async fn me(caller: Caller) -> Json<Staff> {
@@ -189,6 +237,7 @@ async fn join(
 ) -> ApiResult<(StatusCode, Json<JoinRequest>)> {
     let Json(body) = body?;
     let request = st.with_db(|c| bidding::request_to_join(c, body))?;
+    record(&st, Some(request.id), &request.name, "join.requested", format!("{} asked to join.", request.name), None);
     Ok((StatusCode::CREATED, Json(request)))
 }
 
@@ -207,7 +256,9 @@ async fn approve_join(
 ) -> ApiResult<Json<Staff>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::approve_join(c, id)).map(Json)
+    let staff = st.with_db(|c| bidding::approve_join(c, id))?;
+    record_actor(&st, &caller.0, "join.approved", format!("Approved {} to join the list.", staff.name), None);
+    Ok(Json(staff))
 }
 
 async fn reject_join(
@@ -217,7 +268,8 @@ async fn reject_join(
 ) -> ApiResult<Json<bool>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::reject_join(c, id))?;
+    let request = st.with_db(|c| bidding::reject_join(c, id))?;
+    record_actor(&st, &caller.0, "join.rejected", format!("Declined {}’s request to join.", request.name), None);
     Ok(Json(true))
 }
 
@@ -230,6 +282,9 @@ async fn set_passcode(
     caller.require_manager()?;
     let Json(body) = body?;
     st.with_db(|c| bidding::set_manager_passcode(c, caller.0.id, body.passcode.as_deref()))?;
+    let on = body.passcode.as_deref().is_some_and(|p| !p.trim().is_empty());
+    record_actor(&st, &caller.0, "passcode.set",
+        if on { "Set the manager passcode." } else { "Turned off the manager passcode." }, None);
     Ok(Json(true))
 }
 
@@ -274,6 +329,7 @@ async fn create_round(
     caller.require_manager()?;
     let Json(body) = body?;
     let round = st.with_db(|c| bidding::create_round(c, body))?;
+    record_actor(&st, &caller.0, "round.created", format!("Started {}.", round.name), Some(round.id));
     Ok((StatusCode::CREATED, Json(round)))
 }
 
@@ -301,7 +357,9 @@ async fn update_round(
     caller.require_manager()?;
     let Path(id) = id?;
     let Json(body) = body?;
-    st.with_db(|c| bidding::update_round(c, id, body)).map(Json)
+    let round = st.with_db(|c| bidding::update_round(c, id, body))?;
+    record_actor(&st, &caller.0, "round.settings", format!("Changed the settings for {}.", round.name), Some(round.id));
+    Ok(Json(round))
 }
 
 async fn open_round(
@@ -311,7 +369,9 @@ async fn open_round(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_db(|c| bidding::open_round(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+    let detail = st.with_db(|c| bidding::open_round(c, id))?;
+    record_actor(&st, &caller.0, "round.opened", format!("Opened bidding for {}.", detail.round.name), Some(detail.round.id));
+    Ok(Json(view::decorate(detail, &caller.0)))
 }
 
 async fn submit_bid(
@@ -323,6 +383,8 @@ async fn submit_bid(
     let Path(id) = id?;
     let Json(body) = body?;
     let bid = st.with_fresh_db(|c| bidding::submit_bid(c, id, &caller.0, body.dates))?;
+    record_actor(&st, &caller.0, "bid.submitted",
+        format!("{} asked for {}.", caller.0.name, view::plural(bid.dates.len() as i64, "day")), Some(bid.round_id));
     Ok((StatusCode::CREATED, Json(bid)))
 }
 
@@ -333,7 +395,13 @@ async fn skip(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_fresh_db(|c| bidding::skip_current(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+    let skipped = st.with_db(|c| bidding::get_round(c, id))?
+        .current_staff_id
+        .and_then(|sid| st.with_db(|c| bidding::get_staff(c, sid)).ok().flatten());
+    let detail = st.with_fresh_db(|c| bidding::skip_current(c, id))?;
+    let who = skipped.map_or_else(|| "the current person".to_string(), |s| s.name);
+    record_actor(&st, &caller.0, "turn.skipped", format!("Skipped {who}’s turn."), Some(detail.round.id));
+    Ok(Json(view::decorate(detail, &caller.0)))
 }
 
 async fn approve_bid(
@@ -343,7 +411,10 @@ async fn approve_bid(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
-    st.with_fresh_db(|c| bidding::approve_bid(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+    let owner = st.with_db(|c| bidding::bid_owner_name(c, id)).unwrap_or_default();
+    let detail = st.with_fresh_db(|c| bidding::approve_bid(c, id))?;
+    record_actor(&st, &caller.0, "bid.approved", format!("Approved {owner}’s days."), Some(detail.round.id));
+    Ok(Json(view::decorate(detail, &caller.0)))
 }
 
 async fn withdraw_bid(
@@ -352,7 +423,9 @@ async fn withdraw_bid(
     id: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<RoundDetail>> {
     let Path(id) = id?;
-    st.with_fresh_db(|c| bidding::withdraw_bid(c, id, &caller.0)).map(|d| Json(view::decorate(d, &caller.0)))
+    let detail = st.with_fresh_db(|c| bidding::withdraw_bid(c, id, &caller.0))?;
+    record_actor(&st, &caller.0, "bid.withdrawn", format!("{} withdrew their bid.", caller.0.name), Some(detail.round.id));
+    Ok(Json(view::decorate(detail, &caller.0)))
 }
 
 async fn return_bid(
@@ -363,6 +436,7 @@ async fn return_bid(
 ) -> ApiResult<Json<RoundDetail>> {
     caller.require_manager()?;
     let Path(id) = id?;
+    let owner = st.with_db(|c| bidding::bid_owner_name(c, id)).unwrap_or_default();
     // Body is optional here: an empty body means "no note".
     let req: ReturnRequest = if body.iter().all(u8::is_ascii_whitespace) {
         ReturnRequest::default()
@@ -370,5 +444,7 @@ async fn return_bid(
         serde_json::from_slice(&body)
             .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, format!("invalid JSON body: {e}")))?
     };
-    st.with_fresh_db(|c| bidding::return_bid(c, id, req.note)).map(|d| Json(view::decorate(d, &caller.0)))
+    let detail = st.with_fresh_db(|c| bidding::return_bid(c, id, req.note))?;
+    record_actor(&st, &caller.0, "bid.returned", format!("Returned {owner}’s bid."), Some(detail.round.id));
+    Ok(Json(view::decorate(detail, &caller.0)))
 }

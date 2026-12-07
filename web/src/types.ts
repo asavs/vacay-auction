@@ -154,6 +154,26 @@ export interface JoinRequest {
   email: string;
 }
 
+/** Changes to a person. Omitted fields stay as they are. */
+export interface StaffUpdate {
+  name?: string;
+  email?: string;
+  seniority_rank?: number;
+  allotment_days?: number;
+  role?: Role;
+}
+
+/** One line in the manager's activity log. */
+export interface ActivityEvent {
+  id: number;
+  at: string; // RFC 3339, UTC
+  actor_id: number | null;
+  actor_name: string;
+  action: string; // e.g. "bid.approved"
+  summary: string;
+  round_id: number | null;
+}
+
 export interface NewRound {
   name: string;
   year: number;

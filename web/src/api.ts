@@ -1,7 +1,7 @@
 // Typed API client. Every backend call goes through here, so the base path and
 // the prototype auth headers (X-Staff-Id, X-Staff-Passcode) live in exactly one place.
 
-import type { Bid, IsoDate, JoinRequest, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff, YearHomeData } from "./types";
+import type { ActivityEvent, Bid, IsoDate, JoinRequest, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff, StaffUpdate, YearHomeData } from "./types";
 
 // Relative: same origin in production (backend serves dist/ at /),
 // proxied to http://localhost:18427 by the Vite dev server.
@@ -65,7 +65,7 @@ export function isPasscodeError(err: unknown): boolean {
 
 // ---- core request ----
 
-type Method = "GET" | "POST" | "PUT";
+type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 async function request<T>(method: Method, path: string, body?: unknown, auth = true): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -109,6 +109,9 @@ async function request<T>(method: Method, path: string, body?: unknown, auth = t
 export const api = {
   listStaff: () => request<Staff[]>("GET", "/staff", undefined, false),
   createStaff: (staff: NewStaff) => request<Staff>("POST", "/staff", staff),
+  updateStaff: (id: number, changes: StaffUpdate) => request<Staff>("PUT", `/staff/${id}`, changes),
+  removeStaff: (id: number) => request<boolean>("DELETE", `/staff/${id}`),
+  events: () => request<ActivityEvent[]>("GET", "/events"),
   join: (request_: { name: string; email: string }) => request<JoinRequest>("POST", "/join", request_, false),
   listJoinRequests: () => request<JoinRequest[]>("GET", "/join-requests"),
   approveJoin: (id: number) => request<Staff>("POST", `/join-requests/${id}/approve`),

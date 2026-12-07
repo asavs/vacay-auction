@@ -10,6 +10,7 @@ import type { Staff } from "./types";
 import { Picker } from "./views/Picker";
 import { YearHome } from "./views/YearHome";
 import { StaffAdmin } from "./views/StaffAdmin";
+import { Activity } from "./views/Activity";
 
 function useHash(): string {
   const [hash, setHash] = useState(() => location.hash || "#/");
@@ -110,8 +111,9 @@ export function App() {
 
   const inSettings = hash === "#/settings";
   const inStaff = hash === "#/staff" && isManager;
-  return <main className={inSettings || inStaff ? "page" : "page page-wide"}>
-    {inStaff ? <StaffAdmin /> : <YearHome key={me.id} me={me} settings={inSettings} onSwitchProfile={switchUser}
+  const inActivity = hash === "#/activity" && isManager;
+  return <main className={inSettings || inStaff || inActivity ? "page" : "page page-wide"}>
+    {inStaff ? <StaffAdmin /> : inActivity ? <Activity /> : <YearHome key={me.id} me={me} settings={inSettings} onSwitchProfile={switchUser}
       requestedId={roundMatch ? Number(roundMatch[1]) : undefined} />}
   </main>;
 }

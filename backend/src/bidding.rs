@@ -169,12 +169,127 @@ pub fn approve_join(conn: &Connection, id: i64) -> Result<Staff> {
     get_staff(conn, id)?.ok_or_else(|| Error::NotFound("staff not found".into()))
 }
 
-pub fn reject_join(conn: &Connection, id: i64) -> Result<()> {
-    let changed = conn.execute("DELETE FROM staff WHERE id = ?1 AND status = 'pending'", [id])?;
-    if changed == 0 {
-        return Err(Error::NotFound("no join request with that id".into()));
+pub fn reject_join(conn: &Connection, id: i64) -> Result<JoinRequest> {
+    let staff = get_staff(conn, id)?
+        .filter(|s| s.status == "pending")
+        .ok_or_else(|| Error::NotFound("no join request with that id".into()))?;
+    conn.execute("DELETE FROM staff WHERE id = ?1 AND status = 'pending'", [id])?;
+    Ok(JoinRequest { id: staff.id, name: staff.name, email: staff.email })
+}
+
+/// Change a person's details. A rank change reshuffles the queue, so it is only
+/// allowed while no round is open; the other fields can change at any time.
+pub fn update_staff(conn: &Connection, id: i64, upd: StaffUpdate) -> Result<Staff> {
+    let staff = get_staff(conn, id)?.ok_or_else(|| Error::NotFound("staff not found".into()))?;
+    let name = upd.name.as_deref().map(str::trim).unwrap_or(&staff.name).to_string();
+    if name.is_empty() {
+        return Err(Error::BadRequest("Enter a name.".into()));
     }
+    let role = upd.role.unwrap_or_else(|| staff.role.clone());
+    if role != ROLE_MANAGER && role != ROLE_STAFF {
+        return Err(Error::BadRequest("Choose Staff or Manager.".into()));
+    }
+    let rank = upd.seniority_rank.unwrap_or(staff.seniority_rank);
+    if rank < 0 {
+        return Err(Error::BadRequest("Seniority rank must be zero or higher.".into()));
+    }
+    let allotment = upd.allotment_days.unwrap_or(staff.allotment_days);
+    if allotment < 0 {
+        return Err(Error::BadRequest("Vacation days must be zero or higher.".into()));
+    }
+    if rank != staff.seniority_rank {
+        let open: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM rounds WHERE status = 'open')", [], |r| r.get(0),
+        )?;
+        if open {
+            return Err(Error::Conflict("Seniority can change once no round is open.".into()));
+        }
+    }
+    if staff.is_manager() && role != ROLE_MANAGER {
+        let others: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM staff WHERE role = 'manager' AND status = 'active' AND id != ?1",
+            [id], |r| r.get(0),
+        )?;
+        if others == 0 {
+            return Err(Error::Conflict("The list needs at least one manager.".into()));
+        }
+    }
+    conn.execute(
+        "UPDATE staff SET name = ?1, email = ?2, seniority_rank = ?3, allotment_days = ?4, role = ?5
+         WHERE id = ?6",
+        params![name, upd.email.as_deref().map(str::trim).unwrap_or(&staff.email), rank, allotment, role, id],
+    )?;
+    get_staff(conn, id)?.ok_or_else(|| Error::NotFound("staff not found".into()))
+}
+
+/// Remove someone from the list. Refused while they have bids or the current turn,
+/// so the history of a round is never rewritten.
+pub fn delete_staff(conn: &Connection, id: i64, actor_id: i64) -> Result<Staff> {
+    let staff = get_staff(conn, id)?.ok_or_else(|| Error::NotFound("staff not found".into()))?;
+    if staff.id == actor_id {
+        return Err(Error::Conflict("You can’t remove yourself.".into()));
+    }
+    let has_bids: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bids WHERE staff_id = ?1)", [id], |r| r.get(0),
+    )?;
+    if has_bids {
+        return Err(Error::Conflict("This person has bids; remove them after the year is finished.".into()));
+    }
+    let on_turn: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM rounds WHERE status = 'open' AND current_staff_id = ?1)", [id], |r| r.get(0),
+    )?;
+    if on_turn {
+        return Err(Error::Conflict("It’s this person’s turn to bid; skip them first.".into()));
+    }
+    conn.execute("DELETE FROM rules_seen WHERE staff_id = ?1", [id])?;
+    conn.execute("DELETE FROM staff WHERE id = ?1", [id])?;
+    Ok(staff)
+}
+
+// ---------------------------------------------------------------- activity log
+
+/// The name of whoever owns a bid, for log lines.
+pub fn bid_owner_name(conn: &Connection, bid_id: i64) -> Result<String> {
+    let bid = get_bid(conn, bid_id)?;
+    Ok(get_staff(conn, bid.staff_id)?.map(|s| s.name).unwrap_or_default())
+}
+
+/// Record one action in plain words. `actor_name` is copied in so the log still
+/// reads correctly after the person is removed.
+pub fn log_event(
+    conn: &Connection,
+    actor_id: Option<i64>,
+    actor_name: &str,
+    action: &str,
+    summary: impl Into<String>,
+    round_id: Option<i64>,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO events (at, actor_id, actor_name, action, summary, round_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![stamp(Utc::now()), actor_id, actor_name, action, summary.into(), round_id],
+    )?;
     Ok(())
+}
+
+/// The newest `limit` events first.
+pub fn list_events(conn: &Connection, limit: i64) -> Result<Vec<Event>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, at, actor_id, actor_name, action, summary, round_id
+         FROM events ORDER BY id DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map([limit], |r| {
+        Ok(Event {
+            id: r.get(0)?,
+            at: r.get(1)?,
+            actor_id: r.get(2)?,
+            actor_name: r.get(3)?,
+            action: r.get(4)?,
+            summary: r.get(5)?,
+            round_id: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 pub fn create_staff(conn: &Connection, new: NewStaff) -> Result<Staff> {
@@ -1008,6 +1123,66 @@ mod tests {
         let queue_ids: Vec<i64> = detail.queue.iter().map(|q| q.staff.id).collect();
         assert!(queue_ids.contains(&request.id));
         assert!(queue_ids.len() == staff.len() + 1);
+    }
+
+    #[test]
+    fn staff_details_can_be_edited_with_guards() {
+        let (conn, round, staff) = setup();
+        let edited = update_staff(&conn, staff[0].id, StaffUpdate {
+            name: Some("  Avery C. ".into()), allotment_days: Some(15), ..Default::default()
+        }).unwrap();
+        assert_eq!(edited.name, "Avery C.");
+        assert_eq!(edited.allotment_days, 15);
+
+        // Rank reshuffles the queue, so it waits for a quiet moment.
+        open_round(&conn, round).unwrap();
+        assert!(matches!(
+            update_staff(&conn, staff[0].id, StaffUpdate { seniority_rank: Some(5), ..Default::default() }),
+            Err(Error::Conflict(_))
+        ));
+        // Name and allotment still change mid-round.
+        assert!(update_staff(&conn, staff[0].id, StaffUpdate { allotment_days: Some(9), ..Default::default() }).is_ok());
+
+        // The last manager cannot demote themselves.
+        let manager = list_staff(&conn).unwrap().into_iter().find(|s| s.is_manager()).unwrap();
+        assert!(matches!(
+            update_staff(&conn, manager.id, StaffUpdate { role: Some("staff".into()), ..Default::default() }),
+            Err(Error::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn people_can_be_removed_only_when_history_stays_intact() {
+        let (conn, round, staff) = setup();
+        let manager = list_staff(&conn).unwrap().into_iter().find(|s| s.is_manager()).unwrap();
+
+        assert!(matches!(delete_staff(&conn, manager.id, manager.id), Err(Error::Conflict(_))));
+
+        // Someone with a bid stays until the year is done.
+        open_round(&conn, round).unwrap();
+        let current = round_detail(&conn, round).unwrap().round.current_staff_id.unwrap();
+        submit_bid(&conn, round, &staff.iter().find(|s| s.id == current).unwrap(), days(1, 2)).unwrap();
+        assert!(matches!(delete_staff(&conn, current, manager.id), Err(Error::Conflict(_))));
+
+        // A person without bids or a turn can go.
+        let spare = staff.iter().find(|s| s.id != current).unwrap();
+        let removed = delete_staff(&conn, spare.id, manager.id).unwrap();
+        assert_eq!(removed.id, spare.id);
+        assert!(get_staff(&conn, spare.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_activity_log_reads_newest_first() {
+        let (conn, _, _) = setup();
+        let manager = list_staff(&conn).unwrap().into_iter().find(|s| s.is_manager()).unwrap();
+        log_event(&conn, Some(manager.id), &manager.name, "test.one", "First thing.", None).unwrap();
+        log_event(&conn, Some(manager.id), &manager.name, "test.two", "Second thing.", Some(1)).unwrap();
+        let events = list_events(&conn, 10).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].summary, "Second thing.");
+        assert_eq!(events[0].round_id, Some(1));
+        assert_eq!(events[0].actor_name, manager.name);
+        assert_eq!(events[1].summary, "First thing.");
     }
 
     #[test]

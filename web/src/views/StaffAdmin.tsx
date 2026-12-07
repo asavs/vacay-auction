@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorMessage } from "../api";
 import { AddStaffSheet } from "../components/AddStaffSheet";
+import { EditStaffSheet } from "../components/EditStaffSheet";
 import { BackButton, IconButton, Toolbar } from "../components/Toolbar";
 import { useFlash } from "../flash";
 import { plural } from "../format";
@@ -15,6 +16,7 @@ export function StaffAdmin() {
   const [requests, setRequests] = useState<JoinRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Staff | null>(null);
   const [deciding, setDeciding] = useState(false);
 
   const load = useCallback(async () => {
@@ -85,14 +87,14 @@ export function StaffAdmin() {
           <p className="list-padded muted">No staff yet.</p>
         ) : (
           staff.map((s) => (
-            <div key={s.id} className="list-item">
+            <button key={s.id} type="button" className="list-item" onClick={() => setEditing(s)}>
               <span className="rank">{s.role === "manager" ? "" : `${s.seniority_rank}.`}</span>
               <span className="item-main">
                 <span>{s.name}</span>
                 <span className="muted small">{s.email}</span>
               </span>
               <span className="item-side">{s.role === "manager" ? "Manager" : plural(s.allotment_days, "day")}</span>
-            </div>
+            </button>
           ))
         )}
       </div>
@@ -101,6 +103,13 @@ export function StaffAdmin() {
         onAdded={async (created) => {
           showMessage(`Added ${created.name}.`, "success");
           setAdding(false);
+          await load();
+        }} />
+
+      <EditStaffSheet person={editing} onClose={() => setEditing(null)}
+        onSaved={async (updated, removedName) => {
+          setEditing(null);
+          showMessage(removedName ? `Removed ${removedName}.` : `Saved ${updated?.name ?? "changes"}.`, "success");
           await load();
         }} />
     </>
