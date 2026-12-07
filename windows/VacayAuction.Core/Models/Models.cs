@@ -60,6 +60,9 @@ public sealed record Round
     public string Name { get; init; } = "";
     public int Year { get; init; }
     public RoundStatus Status { get; init; }
+    public string StatusLabel { get; init; } = "";
+    public string Summary { get; init; } = "";
+    public IReadOnlyList<string> Rules { get; init; } = Array.Empty<string>();
     public int MaxOffPerDay { get; init; }
     public int? CurrentStaffId { get; init; }
 }
@@ -80,6 +83,9 @@ public sealed record QueueEntry
 {
     public Staff Staff { get; init; } = new();
     public QueueState State { get; init; }
+    public string StateLabel { get; init; } = "";
+    public string Detail { get; init; } = "";
+    public bool IsYou { get; init; }
     public Bid? Bid { get; init; }
 }
 
@@ -88,10 +94,42 @@ public sealed record CalendarDay
     public DateOnly Date { get; init; }
     public int Count { get; init; }
     public bool Full { get; init; }
+    public int Limit { get; init; }
+    public bool Blocked { get; init; }
+    public IReadOnlyList<string> Names { get; init; } = Array.Empty<string>();
+}
+
+public sealed record Banner(string Title, string? Body, string Tone)
+{
+    public string? Kind { get; init; }
+}
+public sealed record Review(int BidId, string Title, IReadOnlyList<string> DateRanges)
+{
+    public string StaffName { get; init; } = "";
+    public IReadOnlyList<DateOnly> Dates { get; init; } = Array.Empty<DateOnly>();
+}
+public sealed record ManagerPanel(string? Heading, string? Message, bool CanOpen, string? SkipStaffName,
+    IReadOnlyList<Review> Reviews);
+
+public sealed record Viewer
+{
+    public bool ShowRulesOnEntry { get; init; }
+    public Banner? Banner { get; init; }
+    public bool CanBid { get; init; }
+    public string SubmitLabel { get; init; } = "Submit bid";
+    public int AllotmentDays { get; init; }
+    public IReadOnlyList<DateOnly> PrefillDates { get; init; } = Array.Empty<DateOnly>();
+    public int? PendingBidId { get; init; }
+    public IReadOnlyList<string> PendingRanges { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<DateOnly> ApprovedDates { get; init; } = Array.Empty<DateOnly>();
+    public IReadOnlyList<string> ApprovedRanges { get; init; } = Array.Empty<string>();
 }
 
 public sealed record RoundDetail
 {
+    public string? TurnLabel { get; init; }
+    public Viewer Viewer { get; init; } = new();
+    public ManagerPanel? Manager { get; init; }
     public Round Round { get; init; } = new();
     public IReadOnlyList<QueueEntry> Queue { get; init; } = Array.Empty<QueueEntry>();
     public IReadOnlyList<CalendarDay> Calendar { get; init; } = Array.Empty<CalendarDay>();

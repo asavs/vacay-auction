@@ -146,6 +146,7 @@ pub fn router(state: AppState) -> Router {
         .route("/years", get(year_home))
         .route("/rounds", get(list_rounds).post(create_round))
         .route("/rounds/{id}", get(get_round).put(update_round))
+        .route("/rounds/{id}/rules-seen", axum::routing::put(mark_rules_seen))
         .route("/rounds/{id}/open", post(open_round))
         .route("/rounds/{id}/bids", post(submit_bid))
         .route("/rounds/{id}/skip", post(skip))
@@ -226,6 +227,11 @@ async fn get_round(
 ) -> ApiResult<Json<RoundDetail>> {
     let Path(id) = id?;
     st.with_fresh_db(|c| bidding::round_detail(c, id)).map(|d| Json(view::decorate(d, &caller.0)))
+}
+
+async fn mark_rules_seen(State(st): State<AppState>, caller: Caller, Path(id): Path<i64>) -> ApiResult<Json<bool>> {
+    st.with_db(|c| bidding::mark_rules_seen(c, id, caller.0.id))?;
+    Ok(Json(true))
 }
 
 /// Change a draft round's settings (partial: omitted fields stay as they are).

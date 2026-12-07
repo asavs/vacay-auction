@@ -47,10 +47,10 @@ export function CalendarFeed({ me }: { me: Staff }) {
         <div className="list list-padded">
           <p>
             {me.role === "manager"
-              ? "Subscribe once and everyone's approved days show up in your calendar."
-              : "Subscribe once and your approved days show up in your calendar."}
+              ? "This link includes approved days for the whole team."
+              : "This link includes your approved days."}
           </p>
-          <p className="muted small">Works with Apple Calendar, Google Calendar and Outlook. Keep the link private.</p>
+          <p className="muted small">Keep the link private.</p>
           <div className="row">
             <a className="btn btn-primary" href={webcalUrl}>Subscribe</a>
             <button type="button" className="btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy link"}</button>

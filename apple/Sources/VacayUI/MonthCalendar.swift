@@ -79,8 +79,7 @@ struct MonthCalendar: View {
 
     // MARK: Layout
 
-    /// Height of one day cell. The month always reserves six week rows, so the calendar
-    /// does not change height from month to month.
+    /// The bidding grid keeps a stable height while dates are selected.
     nonisolated static let dayHeight: CGFloat = 44
     nonisolated static let dayMargin: CGFloat = 4
     nonisolated static let dayOfWeekHeight: CGFloat = 18
@@ -141,20 +140,20 @@ struct MonthCalendar: View {
         let dayOfWeekRatio: CGFloat
         let height: CGFloat
 
-        init(width: CGFloat) {
+        init(width: CGFloat, weeks: Int) {
             let dayWidth = max(1, (width - 6 * MonthCalendar.dayMargin) / 7)
             dayRatio = min(3, max(0.5, MonthCalendar.dayHeight / dayWidth))
             dayOfWeekRatio = min(3, max(0.5, MonthCalendar.dayOfWeekHeight / dayWidth))
-            // Six week rows always, so the calendar keeps its height from month to month.
             height = (dayOfWeekRatio * dayWidth + MonthCalendar.dayMargin)
-                + 6 * dayRatio * dayWidth + 5 * MonthCalendar.dayMargin
+                + CGFloat(weeks) * dayRatio * dayWidth + CGFloat(weeks - 1) * MonthCalendar.dayMargin
         }
     }
 
     private var monthView: some View {
         Group {
             if width > 0 {
-                horizonCalendar(Metrics(width: width))
+                let weeks = readOnly ? (MonthGrid(year: year, month: month).cells.count + 6) / 7 : 6
+                horizonCalendar(Metrics(width: width, weeks: weeks))
             } else {
                 Color.clear.frame(height: Self.monthHeight)
             }
@@ -214,7 +213,10 @@ struct MonthCalendar: View {
                                 scrollPosition: .firstFullyVisiblePosition, animated: false)
         }
         // Widen by the gutter: the gutter sits half in each month, outside the grid's edges.
-        .frame(height: metrics.height)
+        // UIKit reports the height of a six-week month. Anchor its first row
+        // to the top when the sheet shows a shorter month.
+        .frame(height: metrics.height, alignment: .top)
+        .clipped()
         .padding(.horizontal, -Self.pageGutter / 2)
     }
 

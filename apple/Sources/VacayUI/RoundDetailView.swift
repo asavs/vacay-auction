@@ -1,17 +1,32 @@
 import SwiftUI
 import VacayKit
 
+private enum RoundPanel: String, Identifiable {
+    case rules = "Round rules"
+    case calendar = "Team calendar"
+    var id: Self { self }
+}
+
 struct RoundDetailView: View {
     let title: String
     @State private var model: RoundDetailViewModel
     @State private var returning: Review?
     @State private var confirmingSkip = false
     @State private var confirmingOpen = false
+    @State private var prompted = false
+    @State private var rulesReceiptDue = false
+    @State private var panel: RoundPanel?
     @State private var editingSettings = false
 
     init(roundId: Int, title: String, me: Staff, client: APIClient) {
         self.title = title
         _model = State(initialValue: RoundDetailViewModel(roundId: roundId, me: me, client: client))
+    }
+
+    private var approvalBanner: Banner? {
+        guard let detail = model.detail, !detail.viewer.approvedRanges.isEmpty,
+              detail.viewer.banner?.kind == "approved" else { return nil }
+        return detail.viewer.banner
     }
 
     var body: some View {
@@ -20,7 +35,10 @@ struct RoundDetailView: View {
                 if let error = model.errorMessage {
                     ErrorText(message: error)
                 }
-                if let banner = model.banner {
+                if let detail = model.detail {
+                    roundPrint(detail)
+                }
+                if let banner = model.banner, !model.canBid, approvalBanner == nil {
                     BannerView(banner: banner)
                 }
                 if let manager = model.manager {
@@ -32,46 +50,88 @@ struct RoundDetailView: View {
                 if let viewer = model.detail?.viewer, let bidId = viewer.pendingBidId {
                     pendingPanel(bidId: bidId, ranges: viewer.pendingRanges)
                 }
-                if let ranges = model.detail?.viewer.approvedRanges, !ranges.isEmpty {
-                    GroupBox("Your approved days") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(ranges, id: \.self) { Text($0).font(.callout) }
+                if let viewer = model.detail?.viewer, !viewer.approvedRanges.isEmpty {
+                    let copy = approvalBanner
+                    let legacy = copy == nil || copy?.title == "Your vacation is approved"
+                    let singleDate = viewer.approvedDates.count == 1 ? viewer.approvedDates.first : nil
+                    let fallback = singleDate.map { "You’re off " + DateText.long($0) + "." } ?? "Your days off"
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Label {
+                                    Text(legacy ? fallback : copy?.title ?? fallback).font(.headline)
+                                } icon: {
+                                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
+                                }
+                                Spacer()
+                                Button { panel = .calendar } label: {
+                                    Label("Team calendar", systemImage: "calendar").labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .help("Team calendar")
+                            }
+                            if legacy ? singleDate == nil : copy?.body != nil {
+                                Text(legacy ? viewer.approvedRanges.joined(separator: "\n") : copy?.body ?? "")
+                                    .font(.system(.title2, design: .serif))
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 queueSection
-                if let round = model.round, !round.rules.isEmpty {
-                    rulesPanel(round.rules)
-                }
-                // Not while picking days: the picker already shows the same calendar.
-                if let detail = model.detail, !model.canBid, detail.round.status != .draft {
-                    GroupBox {
-                        ReadOnlyCalendar(title: "Unit calendar", year: detail.round.year,
-                                         days: model.calendarIndex,
-                                         marked: Set(detail.viewer.approvedDates), markLabel: "Your days")
-                    }
-                }
             }
             .padding()
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
         }
+        #if os(iOS)
+        .navigationTitle(model.detail == nil ? title : "")
+        .navigationBarTitleDisplayMode(.inline)
+        #else
         .navigationTitle(model.round?.name ?? title)
+        #endif
         .overlay { if model.detail == nil && model.isLoading { ProgressView() } }
         .refreshable { await model.load() }
         .task { await model.load() }
         .task { await model.poll(every: .seconds(10)) }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await model.load() }
-                } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                .disabled(model.isLoading)
+        .onChange(of: model.detail?.viewer.showRulesOnEntry, initial: true) { _, shouldShow in
+            if shouldShow == true && !prompted {
+                prompted = true
+                panel = .rules
             }
         }
         .safeAreaInset(edge: .bottom) {
             if model.canBid { submitBar }
+        }
+        .sheet(item: $panel, onDismiss: saveRulesReceipt) { selected in
+            if let detail = model.detail {
+                switch selected {
+                case .rules:
+                    NavigationStack {
+                        List(detail.round.rules, id: \.self) { Text($0) }
+                            .onAppear { rulesReceiptDue = detail.viewer.showRulesOnEntry }
+                            .navigationTitle(selected.rawValue)
+                            #if os(iOS)
+                            .navigationBarTitleDisplayMode(.inline)
+                            #endif
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { panel = nil }
+                                }
+                            }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 400, minHeight: 460)
+                    #endif
+                case .calendar:
+                    let requested = model.manager?.reviews.flatMap(\.dates) ?? []
+                    TeamCalendarSheet(calendar: ReadOnlyCalendar(
+                        year: detail.round.year, days: model.calendarIndex,
+                        marked: Set(requested.isEmpty ? detail.viewer.approvedDates : requested),
+                        markLabel: requested.isEmpty ? "Your days" : "Requested"
+                    ))
+                }
+            }
         }
         .sheet(item: $returning) { review in
             ReturnBidSheet(review: review) { note in
@@ -90,19 +150,63 @@ struct RoundDetailView: View {
                             isPresented: $confirmingSkip, titleVisibility: .visible) {
             Button("Skip", role: .destructive) { Task { await model.skipCurrent() } }
         } message: {
-            Text("The next person in seniority order will be up. They can still bid later on the days that are left.")
+            Text("This ends their turn. They can still bid on available dates later.")
         }
-        .confirmationDialog("Open this round for bidding?", isPresented: $confirmingOpen, titleVisibility: .visible) {
-            Button("Open round") { Task { await model.openRound() } }
+        .confirmationDialog("Open bidding?", isPresented: $confirmingOpen, titleVisibility: .visible) {
+            Button("Open bidding") { Task { await model.openRound() } }
         } message: {
-            Text("The most senior person will be up first. An open round can't be moved back to draft.")
+            Text("The first person’s turn starts now. Year settings will be locked.")
         }
+    }
+
+    private func saveRulesReceipt() {
+        guard rulesReceiptDue else { return }
+        rulesReceiptDue = false
+        Task {
+            do { _ = try await model.client.send(API.markRulesSeen(model.roundId)) }
+            catch { model.errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func roundPrint(_ detail: RoundDetail) -> some View {
+        let pine = Color(red: 0.08, green: 0.23, blue: 0.21)
+        let paper = Color(red: 1, green: 0.96, blue: 0.86)
+        let status = detail.turnLabel ?? detail.round.statusLabel
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(status.uppercased())
+                .font(.caption2.bold()).tracking(1.4)
+            Text(detail.round.name)
+                .font(.system(.largeTitle, design: .serif).weight(.medium))
+                .accessibilityAddTraits(.isHeader)
+                .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in
+                    max(0, min(width * 0.61, 430) - 40)
+                }
+        }
+        .foregroundStyle(paper)
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: 158, alignment: .bottomLeading)
+        .background {
+            GeometryReader { geo in
+                ZStack(alignment: .trailing) {
+                    pine
+                    LakeArtwork(baseURL: model.client.baseURL)
+                        .frame(width: geo.size.width * 0.85)
+                    LinearGradient(stops: [
+                        .init(color: pine, location: 0.06),
+                        .init(color: pine.opacity(0.96), location: 0.18),
+                        .init(color: pine.opacity(0.83), location: 0.38),
+                        .init(color: .clear, location: 0.78)
+                    ], startPoint: .leading, endPoint: .trailing)
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     // MARK: Manager
 
     private func managerPanel(_ manager: ManagerPanel) -> some View {
-        GroupBox("Manager") {
+        GroupBox(manager.heading) {
             VStack(alignment: .leading, spacing: 12) {
                 if let message = manager.message {
                     Text(message).font(.callout).foregroundStyle(.secondary)
@@ -112,7 +216,7 @@ struct RoundDetailView: View {
                         if manager.canOpen {
                             Button {
                                 confirmingOpen = true
-                            } label: { Label("Open round", systemImage: "play.fill") }
+                            } label: { Label("Open bidding", systemImage: "play.fill") }
                             .buttonStyle(.borderedProminent)
                         }
                         if model.round?.status == .draft {
@@ -128,10 +232,11 @@ struct RoundDetailView: View {
                     if index > 0 { Divider() }
                     reviewView(review)
                 }
-                // One calendar for every waiting bid, so overlaps between them show.
-                if !manager.reviews.isEmpty, let year = model.round?.year {
-                    ReadOnlyCalendar(title: "Show on the calendar", year: year, days: model.calendarIndex,
-                                     marked: Set(manager.reviews.flatMap(\.dates)), markLabel: "Requested")
+                Button("Round rules") { panel = .rules }
+                if model.round?.status != .draft {
+                    Button { panel = .calendar } label: {
+                        Label(manager.reviews.isEmpty ? "Team calendar" : "View requested dates", systemImage: "calendar")
+                    }
                 }
                 if let name = manager.skipStaffName {
                     Button(role: .destructive) {
@@ -163,27 +268,10 @@ struct RoundDetailView: View {
                 .tint(.green)
                 Button {
                     returning = review
-                } label: { Label("Return…", systemImage: "arrow.uturn.backward") }
+                } label: { Label("Request changes", systemImage: "arrow.uturn.backward") }
                 .buttonStyle(.bordered)
             }
             .disabled(model.isWorking)
-        }
-    }
-
-    // MARK: Rules
-
-    private func rulesPanel(_ rules: [String]) -> some View {
-        GroupBox("Rules") {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(rules, id: \.self) { rule in
-                    Label {
-                        Text(rule).font(.callout)
-                    } icon: {
-                        Image(systemName: "circle.fill").font(.system(size: 5)).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -192,7 +280,14 @@ struct RoundDetailView: View {
     private func bidPanel(year: Int) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Pick your days").font(.headline)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(model.banner?.title ?? "Choose your dates").font(.headline)
+                    Spacer()
+                    Button("Round rules") { panel = .rules }
+                }
+                if let guidance = model.banner?.body {
+                    Text(guidance).font(.subheadline).foregroundStyle(.secondary)
+                }
                 CalendarLegend(showsBlocked: model.hasBlockedDays)
                 MonthCalendar(year: year, model: model)
             }
@@ -204,8 +299,6 @@ struct RoundDetailView: View {
         GroupBox("Your requested days") {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(ranges, id: \.self) { Text($0).font(.callout) }
-                Text("You can take this back and change your days until your manager decides.")
-                    .font(.caption).foregroundStyle(.secondary)
                 Button {
                     Task { await model.withdraw(bidId: bidId) }
                 } label: { Label("Withdraw bid", systemImage: "arrow.uturn.backward") }
@@ -231,7 +324,7 @@ struct RoundDetailView: View {
             Button {
                 Task { await model.submit() }
             } label: {
-                if model.isWorking { ProgressView().controlSize(.small) } else { Text("Submit") }
+                if model.isWorking { ProgressView().controlSize(.small) } else { Text(model.detail?.viewer.submitLabel ?? "Submit bid") }
             }
             .buttonStyle(.borderedProminent)
             .disabled(!model.canSubmit)
@@ -244,9 +337,9 @@ struct RoundDetailView: View {
 
     private var queueSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Queue").font(.title3.bold())
+            Text("Bidding order").font(.title3.bold())
             if model.queue.isEmpty {
-                Text(model.detail == nil ? "Loading…" : "No one in the queue.")
+                Text(model.detail == nil ? "Loading…" : "No staff in the bidding order.")
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(model.queue.enumerated()), id: \.element.id) { index, entry in
@@ -272,21 +365,21 @@ struct ReturnBidSheet: View {
                 Section {
                     ForEach(review.dateRanges, id: \.self) { Text($0) }
                 } header: {
-                    Text("Return \(review.staffName)'s bid")
+                    Text(review.staffName)
                 }
-                Section("Note") {
-                    TextField("e.g. Christmas week is already full", text: $note, axis: .vertical)
+                Section("What needs to change?") {
+                    TextField("Note", text: $note, prompt: Text(""), axis: .vertical)
                         .lineLimit(3...6)
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Return bid")
+            .navigationTitle("Request changes")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Return") {
+                    Button("Send") {
                         Task {
                             isSaving = true
                             let ok = await onReturn(note.trimmingCharacters(in: .whitespacesAndNewlines))

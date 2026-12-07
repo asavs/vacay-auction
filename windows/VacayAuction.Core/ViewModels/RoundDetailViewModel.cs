@@ -8,28 +8,24 @@ namespace VacayAuction.Core.ViewModels;
 /// <summary>
 /// One round: seniority queue, manager actions (open / approve / return / skip)
 /// and, when it's the signed-in user's turn, the day picker state.
-/// The page owns the CalendarView and polling timer; this class owns the rules.
+/// The page owns the CalendarView and polling timer; Rust supplies the wording and available actions.
 /// </summary>
 public sealed partial class RoundDetailViewModel : ViewModelBase
 {
     private readonly Session _session;
     private readonly HashSet<DateOnly> _selected = new();
     private HashSet<DateOnly> _fullDays = new();
-    private int? _pendingBidId;
-    private int? _seededFromBidId;
+    private IReadOnlyList<DateOnly> _prefill = Array.Empty<DateOnly>();
     private bool _refreshing;
 
     [ObservableProperty]
     private string title = "Round";
 
     [ObservableProperty]
-    private string subtitle = "";
+    private string roundStatus = "";
 
     [ObservableProperty]
     private string summary = "";
-
-    [ObservableProperty]
-    private string lastUpdated = "";
 
     // ---- Manager ----
 
@@ -40,19 +36,33 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
     private bool canSkip;
 
     [ObservableProperty]
-    private bool hasPendingBid;
+    private string managerHeading = "";
 
     [ObservableProperty]
-    private bool hasNoPendingBid = true;
+    private string rules = "";
 
     [ObservableProperty]
-    private string pendingBidHeader = "";
+    private string ownDates = "";
 
     [ObservableProperty]
-    private string pendingBidDates = "";
+    private bool hasPendingDates;
 
     [ObservableProperty]
-    private string returnNote = "";
+    private bool hasDateLines;
+
+    [ObservableProperty]
+    private bool hasApprovedDates;
+
+    [ObservableProperty]
+    private string ownDatesHeading = "Your dates";
+
+    [ObservableProperty]
+    private bool canWithdraw;
+
+    [ObservableProperty]
+    private string submitLabel = "Submit bid";
+
+    public ObservableCollection<ReviewItemViewModel> Reviews { get; } = new();
 
     [ObservableProperty]
     private string currentPersonName = "";
@@ -69,7 +79,7 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
     private string myStatusMessage = "";
 
     [ObservableProperty]
-    private StatusTone myStatusTone;
+    private string myStatusTone = "";
 
     [ObservableProperty]
     private bool canPick;
@@ -89,6 +99,8 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
     public event EventHandler? DetailUpdated;
 
     public int RoundId { get; private set; }
+
+    public Uri ArtworkUri => new(_session.Api.BaseUri, "art/lake.jpg");
 
     public bool IsManager => _session.IsManager;
 
@@ -140,34 +152,18 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
     public Task OpenAsync() => RunAsync(async () =>
         Apply(await _session.Api.OpenRoundAsync(RoundId)));
 
-    public Task ApproveAsync() => RunAsync(async () =>
+    public Task ApproveAsync(int bidId) => RunAsync(async () =>
+        Apply(await _session.Api.ApproveBidAsync(bidId)));
+
+    public Task ReturnAsync(int bidId, string note) => RunAsync(async () =>
+        Apply(await _session.Api.ReturnBidAsync(bidId, note)));
+
+    public Task WithdrawAsync() => RunAsync(async () =>
     {
-        if (_pendingBidId is not int bidId)
+        if (Detail?.Viewer.PendingBidId is int bidId)
         {
-            ShowError("There is no bid waiting for approval.");
-            return;
+            Apply(await _session.Api.WithdrawBidAsync(bidId));
         }
-
-        Apply(await _session.Api.ApproveBidAsync(bidId));
-    });
-
-    public Task ReturnAsync() => RunAsync(async () =>
-    {
-        if (_pendingBidId is not int bidId)
-        {
-            ShowError("There is no bid waiting for approval.");
-            return;
-        }
-
-        var note = ReturnNote.Trim();
-        if (note.Length == 0)
-        {
-            ShowError("Add a note explaining why the bid is being returned.");
-            return;
-        }
-
-        Apply(await _session.Api.ReturnBidAsync(bidId, note));
-        ReturnNote = "";
     });
 
     public Task SkipAsync() => RunAsync(async () =>
@@ -191,7 +187,6 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
         if (_selected.Count >= Allotment)
         {
             UpdateSelectionState();
-            SelectionCounter += " (limit reached)";
             return false;
         }
 
@@ -235,8 +230,7 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
 
     private void Apply(RoundDetail detail)
     {
-        var me = _session.CurrentUser;
-        if (me is null)
+        if (_session.CurrentUser is null)
         {
             return; // Signed out while a request was in flight.
         }
@@ -245,12 +239,12 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
         var round = detail.Round;
 
         Title = round.Name;
-        Subtitle = $"{round.Year} · {Display.RoundStatusText(round.Status)} · max {round.MaxOffPerDay} off per day";
-        Summary = StatusBanner.Summary(detail);
+        RoundStatus = detail.TurnLabel ?? round.StatusLabel;
+        Rules = string.Join("\n", round.Rules);
 
         // Queue (rebuild only when something changed, so polling doesn't flicker).
         var items = detail.Queue
-            .Select(e => QueueItemViewModel.From(e, round.CurrentStaffId, me.Id))
+            .Select((e, i) => new QueueItemViewModel($"{i + 1}.", e.Staff.Name, e.StateLabel, e.Detail, e.IsYou))
             .ToList();
         if (!items.SequenceEqual(Queue))
         {
@@ -263,84 +257,75 @@ public sealed partial class RoundDetailViewModel : ViewModelBase
 
         _fullDays = detail.Calendar.Where(c => c.Full).Select(c => c.Date).ToHashSet();
 
-        // Manager panel.
-        var current = detail.Queue.FirstOrDefault(e => e.Staff.Id == round.CurrentStaffId);
-        CurrentPersonName = current?.Staff.Name ?? "";
-        CanOpen = IsManager && round.Status == RoundStatus.Draft;
-        CanSkip = IsManager && round.Status == RoundStatus.Open && round.CurrentStaffId is not null;
-
-        var pending = detail.Queue.FirstOrDefault(e => e.State == QueueState.PendingApproval && e.Bid is not null);
-        _pendingBidId = pending?.Bid?.Id;
-        HasPendingBid = IsManager && pending is not null;
-        HasNoPendingBid = !HasPendingBid;
-        if (pending?.Bid is Bid pendingBid)
+        var manager = detail.Manager;
+        Summary = manager?.Message ?? "";
+        ManagerHeading = manager?.Heading ?? "Bidding status";
+        CanOpen = manager?.CanOpen == true;
+        CurrentPersonName = manager?.SkipStaffName ?? "";
+        CanSkip = manager?.SkipStaffName is not null;
+        var reviews = manager?.Reviews?.Select(r =>
+            new ReviewItemViewModel(r.BidId, r.Title, r.StaffName, string.Join("\n", r.DateRanges))).ToList() ?? new();
+        if (!reviews.SequenceEqual(Reviews))
         {
-            PendingBidHeader = $"{pending.Staff.Name} (#{pending.Staff.SeniorityRank}) requested "
-                + $"{pendingBid.Dates.Count} of {pending.Staff.AllotmentDays} days";
-            PendingBidDates = Display.DateList(pendingBid.Dates);
+            Reviews.Clear();
+            foreach (var review in reviews)
+            {
+                Reviews.Add(review);
+            }
+        }
+
+        var viewer = detail.Viewer;
+        MyStatusTitle = viewer.Banner?.Title ?? "";
+        MyStatusMessage = viewer.Banner?.Body ?? "";
+        MyStatusTone = viewer.Banner?.Tone ?? "";
+        CanWithdraw = viewer.PendingBidId.HasValue;
+        HasApprovedDates = !viewer.CanBid && !CanWithdraw && viewer.ApprovedRanges.Count > 0;
+        var approval = viewer.Banner is { Kind: "approved" } or { Kind: null, Title: "Your vacation is approved" }
+            ? viewer.Banner : null;
+        HasMyStatus = viewer.Banner is not null && !viewer.CanBid && !(HasApprovedDates && approval is not null);
+        HasPendingDates = !HasApprovedDates && viewer.PendingRanges.Count > 0;
+        if (HasApprovedDates && approval is { Title: not "Your vacation is approved" })
+        {
+            OwnDatesHeading = approval.Title;
+            OwnDates = approval.Body ?? "";
+        }
+        else if (HasApprovedDates && viewer.ApprovedDates.Count == 1)
+        {
+            OwnDatesHeading = $"You’re off {viewer.ApprovedDates[0].ToString("dddd, MMMM d", CultureInfo.InvariantCulture)}.";
+            OwnDates = "";
         }
         else
         {
-            PendingBidHeader = "";
-            PendingBidDates = "";
+            OwnDatesHeading = HasApprovedDates ? "Your days off" : "Your requested days";
+            OwnDates = string.Join("\n", HasApprovedDates ? viewer.ApprovedRanges : viewer.PendingRanges);
         }
+        HasDateLines = OwnDates.Length > 0;
+        SubmitLabel = viewer.SubmitLabel;
+        Allotment = viewer.AllotmentDays;
 
-        // Signed-in user's own banner.
-        var banner = StatusBanner.ForStaff(detail, me.Id);
-        HasMyStatus = banner is not null;
-        MyStatusTitle = banner?.Title ?? "";
-        MyStatusMessage = banner?.Message ?? "";
-        MyStatusTone = banner?.Tone ?? StatusTone.Info;
-
-        // Picker: it's my turn and I have no bid awaiting a decision.
-        var mine = detail.Queue.FirstOrDefault(e => e.Staff.Id == me.Id);
-        Allotment = mine?.Staff.AllotmentDays ?? me.AllotmentDays;
-        var wasPicking = CanPick;
-        var canPickNow = round.Status == RoundStatus.Open
-            && round.CurrentStaffId == me.Id
-            && mine is not null
-            && mine.State is QueueState.Current or QueueState.Returned;
-
-        if (!canPickNow)
+        if (!viewer.CanBid || !CanPick || !_prefill.SequenceEqual(viewer.PrefillDates))
         {
             _selected.Clear();
-        }
-        else
-        {
-            if (!wasPicking)
+            if (viewer.CanBid)
             {
-                _selected.Clear();
+                _selected.UnionWith(viewer.PrefillDates);
             }
-
-            // After a return, start from the previously requested days.
-            if (mine!.Bid is Bid previous
-                && previous.Status == BidStatus.Returned
-                && _seededFromBidId != previous.Id)
-            {
-                _seededFromBidId = previous.Id;
-                _selected.Clear();
-                foreach (var d in previous.Dates.Take(Allotment))
-                {
-                    _selected.Add(d);
-                }
-            }
-
-            _selected.RemoveWhere(d => _fullDays.Contains(d) || d.Year != round.Year);
         }
+        _prefill = viewer.PrefillDates;
+        _selected.ExceptWith(_fullDays);
 
         CalendarKey = string.Create(
             CultureInfo.InvariantCulture,
-            $"{round.Id}:{round.Year}:{string.Join(",", _fullDays.OrderBy(d => d).Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))}");
-        CanPick = canPickNow;
+            $"{round.Id}:{round.Year}:{string.Join(",", _prefill)}:{string.Join(",", _fullDays.OrderBy(d => d).Select(d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)))}");
+        CanPick = viewer.CanBid;
         UpdateSelectionState();
 
-        LastUpdated = "Updated " + DateTime.Now.ToString("T", CultureInfo.CurrentCulture);
         DetailUpdated?.Invoke(this, EventArgs.Empty);
     }
 
     private void UpdateSelectionState()
     {
-        SelectionCounter = $"{_selected.Count} of {Allotment} days selected";
+        SelectionCounter = $"{_selected.Count} of {Allotment} selected";
         CanSubmit = CanPick && _selected.Count > 0 && _selected.Count <= Allotment;
     }
 }

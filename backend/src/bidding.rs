@@ -76,16 +76,16 @@ pub fn get_staff(conn: &Connection, id: i64) -> Result<Option<Staff>> {
 pub fn create_staff(conn: &Connection, new: NewStaff) -> Result<Staff> {
     let name = new.name.trim();
     if name.is_empty() {
-        return Err(Error::BadRequest("name is required".into()));
+        return Err(Error::BadRequest("Enter a name.".into()));
     }
     if new.role != ROLE_MANAGER && new.role != ROLE_STAFF {
-        return Err(Error::BadRequest("role must be \"manager\" or \"staff\"".into()));
+        return Err(Error::BadRequest("Choose Staff or Manager.".into()));
     }
     if new.seniority_rank < 0 {
-        return Err(Error::BadRequest("seniority_rank must be >= 0".into()));
+        return Err(Error::BadRequest("Seniority rank must be zero or higher.".into()));
     }
     if new.allotment_days < 0 {
-        return Err(Error::BadRequest("allotment_days must be >= 0".into()));
+        return Err(Error::BadRequest("Vacation days must be zero or higher.".into()));
     }
     conn.execute(
         "INSERT INTO staff (name, email, seniority_rank, allotment_days, role) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -193,21 +193,21 @@ impl Settings {
     fn check(&mut self) -> Result<()> {
         self.name = self.name.trim().to_string();
         if self.name.is_empty() {
-            return Err(Error::BadRequest("name is required".into()));
+            return Err(Error::BadRequest("Enter a name.".into()));
         }
         if !(1900..=9999).contains(&self.year) {
-            return Err(Error::BadRequest("year must be between 1900 and 9999".into()));
+            return Err(Error::BadRequest("Enter a year between 1900 and 9999.".into()));
         }
         if self.max_off_per_day < 1 {
-            return Err(Error::BadRequest("max_off_per_day must be at least 1".into()));
+            return Err(Error::BadRequest("At least one person must be allowed off per day.".into()));
         }
         if self.approval != "manager" && self.approval != "auto" {
-            return Err(Error::BadRequest("approval must be \"manager\" or \"auto\"".into()));
+            return Err(Error::BadRequest("Choose manager review or automatic approval.".into()));
         }
         if let Some(h) = self.turn_hours {
             if !(1..=MAX_TURN_HOURS).contains(&h) {
                 return Err(Error::BadRequest(format!(
-                    "turn_hours must be between 1 and {MAX_TURN_HOURS}, or null for no time limit"
+                    "Choose a turn length between 1 and {MAX_TURN_HOURS} hours, or turn off the time limit."
                 )));
             }
         }
@@ -226,7 +226,7 @@ impl Settings {
                 )));
             }
             if e.max_off < 0 {
-                return Err(Error::BadRequest("max_off can't be negative; use 0 to block days".into()));
+                return Err(Error::BadRequest("Enter zero to block these dates, or a positive daily limit.".into()));
             }
             e.start_date = start.to_string();
             e.end_date = end.to_string();
@@ -506,7 +506,16 @@ pub fn round_detail(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
         })
         .collect();
 
-    Ok(RoundDetail { round, queue, calendar, viewer: None, manager: None })
+    let mut stmt = conn.prepare("SELECT staff_id FROM rules_seen WHERE round_id = ?1")?;
+    let rules_seen_by = stmt.query_map([round.id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(RoundDetail { round, queue, calendar, rules_seen_by, turn_label: None, viewer: None, manager: None })
+}
+
+pub fn mark_rules_seen(conn: &Connection, id: i64, staff_id: i64) -> Result<()> {
+    get_round(conn, id)?;
+    conn.execute("INSERT INTO rules_seen (round_id, staff_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+                 params![id, staff_id])?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------- turn clock
@@ -617,7 +626,7 @@ fn advance(conn: &Connection, round_id: i64, now: DateTime<Utc>) -> Result<()> {
 pub fn open_round(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
     let round = get_round(conn, round_id)?;
     if round.status != "draft" {
-        return Err(Error::Conflict(format!("round is {}; only a draft round can be opened", round.status)));
+        return Err(Error::Conflict("Bidding has already opened for this year.".into()));
     }
     let tx = conn.unchecked_transaction()?;
     advance(&tx, round_id, Utc::now())?;
@@ -638,24 +647,21 @@ fn parse_date(s: &str) -> Result<NaiveDate> {
 pub fn submit_bid(conn: &Connection, round_id: i64, caller: &Staff, dates: Vec<String>) -> Result<Bid> {
     let round = get_round(conn, round_id)?;
     let existing = bid_for(conn, round_id, caller.id)?;
-    if let Some(b) = existing.as_ref().filter(|b| holds_days(b)) {
-        return Err(Error::Conflict(format!("you already have a {} bid in this round", b.status)));
+    if existing.as_ref().is_some_and(holds_days) {
+        return Err(Error::Conflict("You already submitted a bid for this year.".into()));
     }
     let late = existing.as_ref().is_some_and(may_bid_late);
     if !late {
         if round.status != "open" {
-            return Err(Error::Conflict(format!(
-                "round is {}; bids are only accepted while it is open",
-                round.status
-            )));
+            return Err(Error::Conflict("Bidding is not open for this year.".into()));
         }
         if round.current_staff_id != Some(caller.id) {
-            return Err(Error::Forbidden("it is not your turn to bid".into()));
+            return Err(Error::Forbidden("It isn’t your turn to bid.".into()));
         }
     }
 
     if dates.is_empty() {
-        return Err(Error::BadRequest("pick at least one date".into()));
+        return Err(Error::BadRequest("Choose at least one date.".into()));
     }
     let mut seen = HashSet::new();
     let mut parsed = Vec::with_capacity(dates.len());
@@ -671,9 +677,8 @@ pub fn submit_bid(conn: &Connection, round_id: i64, caller: &Staff, dates: Vec<S
     }
     if parsed.len() as i64 > caller.allotment_days {
         return Err(Error::BadRequest(format!(
-            "you picked {} days but your allotment is {}",
-            parsed.len(),
-            caller.allotment_days
+            "Choose up to {}.",
+            view::plural(caller.allotment_days, "day")
         )));
     }
 
@@ -714,7 +719,7 @@ pub fn submit_bid(conn: &Connection, round_id: i64, caller: &Staff, dates: Vec<S
 fn pending_bid(conn: &Connection, bid_id: i64) -> Result<Bid> {
     let bid = get_bid(conn, bid_id)?;
     if bid.status != "pending" {
-        return Err(Error::Conflict(format!("bid is {}; only a pending bid can be decided", bid.status)));
+        return Err(Error::Conflict("This bid is no longer awaiting approval.".into()));
     }
     Ok(bid)
 }
@@ -757,13 +762,10 @@ pub fn return_bid(conn: &Connection, bid_id: i64, note: Option<String>) -> Resul
 pub fn withdraw_bid(conn: &Connection, bid_id: i64, caller: &Staff) -> Result<RoundDetail> {
     let bid = get_bid(conn, bid_id)?;
     if bid.staff_id != caller.id {
-        return Err(Error::Forbidden("you can only withdraw your own bid".into()));
+        return Err(Error::Forbidden("You can only withdraw your own bid.".into()));
     }
     if bid.status != "pending" {
-        return Err(Error::Conflict(format!(
-            "bid is {}; only a bid that is awaiting approval can be withdrawn",
-            bid.status
-        )));
+        return Err(Error::Conflict("This bid is no longer awaiting approval.".into()));
     }
     let tx = conn.unchecked_transaction()?;
     tx.execute(
@@ -786,13 +788,13 @@ fn skip_person(conn: &Connection, round_id: i64, staff_id: i64, now: DateTime<Ut
 pub fn skip_current(conn: &Connection, round_id: i64) -> Result<RoundDetail> {
     let round = get_round(conn, round_id)?;
     if round.status != "open" {
-        return Err(Error::Conflict(format!("round is {}; only an open round can skip", round.status)));
+        return Err(Error::Conflict("Bidding must be open to skip a turn.".into()));
     }
     let current = round
         .current_staff_id
-        .ok_or_else(|| Error::Conflict("nobody is currently up".into()))?;
+        .ok_or_else(|| Error::Conflict("No one has a turn to skip.".into()))?;
     if bid_for(conn, round_id, current)?.is_some_and(|b| b.status == "pending") {
-        return Err(Error::Conflict("they have a bid waiting; approve or return it instead".into()));
+        return Err(Error::Conflict("This person has submitted a bid. Approve it or request changes.".into()));
     }
     let tx = conn.unchecked_transaction()?;
     skip_person(&tx, round_id, current, Utc::now())?;

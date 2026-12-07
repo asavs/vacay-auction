@@ -18,12 +18,10 @@ struct DayCell: View {
             Text("\(day.day)")
                 .font(.callout)
                 .strikethrough(isFull && !isSelected)
-            if let count = info?.count, count > 0, !isFull, !isBlocked {
+            if !isSelected, let count = info?.count, count > 0, !isFull, !isBlocked {
                 Text("\(count)")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : .orange)
-            } else {
-                Text(" ").font(.system(size: 9))
+                    .foregroundStyle(.orange)
             }
         }
         .frame(maxWidth: .infinity, minHeight: 34, maxHeight: .infinity)
@@ -71,8 +69,8 @@ struct DayCell: View {
 }
 
 struct CalendarLegend: View {
-    /// What the accent-coloured days are: "Your pick", "Your days", "Requested".
-    var markLabel = "Your pick"
+    /// What the accent-coloured days are: "Selected", "Your days", "Requested".
+    var markLabel = "Selected"
     /// "Not available" is listed only when the round has blocked days.
     var showsBlocked = false
 
@@ -83,7 +81,7 @@ struct CalendarLegend: View {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
                 GridRow {
                     swatch(.accentColor, markLabel)
-                    swatch(.orange.opacity(0.3), "Partly taken (count)")
+                    swatch(.orange.opacity(0.3), "Partly booked")
                 }
                 GridRow {
                     swatch(.gray.opacity(0.3), "Full")
@@ -97,7 +95,7 @@ struct CalendarLegend: View {
 
     @ViewBuilder private var entries: some View {
         swatch(.accentColor, markLabel)
-        swatch(.orange.opacity(0.3), "Partly taken (count)")
+        swatch(.orange.opacity(0.3), "Partly booked")
         swatch(.gray.opacity(0.3), "Full")
         if showsBlocked { blockedSwatch }
     }
@@ -120,32 +118,81 @@ struct CalendarLegend: View {
     }
 }
 
-/// A collapsible, read-only year calendar. Tapping a day that has names shows who is off.
+struct TeamCalendarSheet: View {
+    let calendar: ReadOnlyCalendar
+    @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @State private var contentHeight: CGFloat = 440
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Team calendar").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title2)
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Close calendar")
+                }
+                calendar
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+            .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { height in
+                if height > 0 { contentHeight = height }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .presentationDetents([.height(contentHeight)])
+        .presentationDragIndicator(.visible)
+        #else
+        NavigationStack {
+            ScrollView { calendar.padding() }
+                .navigationTitle("Team calendar")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+        .frame(minWidth: 400, minHeight: 460)
+        #endif
+    }
+}
+
+/// A read-only year calendar. Tapping a day that has names shows who is off.
 struct ReadOnlyCalendar: View {
-    let title: String
     let year: Int
     let days: [DayDate: CalendarDay]
     let marked: Set<DayDate>
     let markLabel: String
-    @State private var isExpanded = false
     @State private var namesDay: CalendarDay?
 
     var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                if days.values.contains(where: { !$0.names.isEmpty }) {
-                    Text("Tap a day to see who's off.").font(.caption).foregroundStyle(.secondary)
-                }
-                CalendarLegend(markLabel: markLabel, showsBlocked: days.values.contains(where: \.blocked))
-                MonthCalendar(year: year, days: days, marked: marked) { namesDay = $0 }
-            }
-            .padding(.top, 8)
-        } label: {
-            Text(title).font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            #if os(iOS)
+            month
+            #endif
+            CalendarLegend(markLabel: markLabel, showsBlocked: days.values.contains(where: \.blocked))
+            #if os(macOS)
+            month
+            #endif
         }
         .sheet(item: $namesDay) { day in
             WhoIsOffSheet(day: day)
         }
+    }
+
+    private var month: some View {
+        MonthCalendar(year: year, days: days, marked: marked) { namesDay = $0 }
     }
 }
 

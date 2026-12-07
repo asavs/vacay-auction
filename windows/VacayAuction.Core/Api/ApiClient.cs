@@ -74,6 +74,9 @@ public sealed class ApiClient : IDisposable
     public Task<RoundDetail> GetRoundAsync(int roundId, CancellationToken ct = default) =>
         SendAsync<RoundDetail>(HttpMethod.Get, Path("api/rounds/{0}", roundId), null, requireAuth: true, ct);
 
+    public Task<bool> MarkRulesSeenAsync(int roundId, CancellationToken ct = default) =>
+        SendAsync<bool>(HttpMethod.Put, Path("api/rounds/{0}/rules-seen", roundId), null, requireAuth: true, ct);
+
     public Task<RoundDetail> OpenRoundAsync(int roundId, CancellationToken ct = default) =>
         SendAsync<RoundDetail>(HttpMethod.Post, Path("api/rounds/{0}/open", roundId), null, requireAuth: true, ct);
 
@@ -90,6 +93,9 @@ public sealed class ApiClient : IDisposable
 
     public Task<RoundDetail> ReturnBidAsync(int bidId, string note, CancellationToken ct = default) =>
         SendAsync<RoundDetail>(HttpMethod.Post, Path("api/bids/{0}/return", bidId), new ReturnBidRequest(note), requireAuth: true, ct);
+
+    public Task<RoundDetail> WithdrawBidAsync(int bidId, CancellationToken ct = default) =>
+        SendAsync<RoundDetail>(HttpMethod.Post, Path("api/bids/{0}/withdraw", bidId), null, requireAuth: true, ct);
 
     // ---- Plumbing ----------------------------------------------------------
 

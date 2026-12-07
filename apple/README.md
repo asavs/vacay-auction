@@ -52,7 +52,7 @@ pbxproj files make noisy diffs.
 
 ## Calendar
 
-Every calendar (the day picker, "Unit calendar", the manager's "Show on the calendar") is
+The day picker and the Team calendar sheet both use
 `MonthCalendar` in `Sources/VacayUI/MonthCalendar.swift`: one month at a time for the round's
 year, with a previous/next chevron and a month menu above it. On iOS the month is Airbnb's
 [HorizonCalendar](https://github.com/airbnb/HorizonCalendar) (pinned to 2.0.0, paged
@@ -67,4 +67,4 @@ day with `DayCell` in `CalendarViews.swift`.
   `submitted_at` / `decided_at` are kept as opaque strings.
 - Every call except `GET /api/staff` sends `X-Staff-Id`.
 - A non-2xx `{ "error": "..." }` message is shown in the UI as is.
-- The round detail polls every 10 s while visible. You can also pull to refresh or use the refresh button.
+- The round detail polls every 10 s while visible. Pull down to refresh in place. The rules sheet opens when a staff member can first bid that year. Dismissing it is remembered across clients.

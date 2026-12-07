@@ -31,6 +31,12 @@ CREATE TABLE IF NOT EXISTS rounds (
     turn_remaining_secs INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS rules_seen (
+    round_id INTEGER NOT NULL REFERENCES rounds(id) ON DELETE CASCADE,
+    staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+    PRIMARY KEY (round_id, staff_id)
+);
+
 -- One bid row per (round, staff). A returned bid is overwritten on resubmit.
 -- dates is a JSON array of 'YYYY-MM-DD' strings.
 CREATE TABLE IF NOT EXISTS bids (

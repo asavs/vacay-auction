@@ -179,7 +179,7 @@ final class ModelDecodingTests: XCTestCase {
         XCTAssertFalse(model.isSelected(DayDate("2027-12-25")!))
         model.toggle(DayDate("2027-07-05")!)
         model.toggle(DayDate("2027-08-01")!)
-        XCTAssertEqual(model.counterText, "3 of 3 days")
+        XCTAssertEqual(model.counterText, "3 of 3 selected")
         model.toggle(DayDate("2027-08-02")!) // over allotment: ignored
         XCTAssertEqual(model.selection.count, 3)
         model.toggle(DayDate("2027-08-01")!) // deselect

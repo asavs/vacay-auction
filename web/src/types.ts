@@ -83,6 +83,7 @@ export interface CalendarDay {
 }
 
 export interface RoundDetail {
+  turn_label?: string | null;
   round: Round;
   queue: QueueEntry[]; // ordered by seniority
   calendar: CalendarDay[]; // dates with count > 0, plus days whose limit differs from the default
@@ -103,6 +104,8 @@ export interface Banner {
 }
 
 export interface Viewer {
+  show_rules_on_entry?: boolean;
+  submit_label: string;
   staff_id: number;
   is_manager: boolean;
   banner: Banner | null;
@@ -127,6 +130,7 @@ export interface Review {
 }
 
 export interface ManagerPanel {
+  heading: string;
   message: string | null;
   can_open: boolean;
   review: Review | null; // same as reviews[0]

@@ -183,6 +183,7 @@ public struct CalendarDay: Hashable, Codable, Sendable, Identifiable {
 }
 
 public struct RoundDetail: Hashable, Codable, Sendable {
+    public var turnLabel: String?
     public var round: Round
     /// Ordered by seniority.
     public var queue: [QueueEntry]
@@ -207,6 +208,8 @@ public struct Banner: Hashable, Codable, Sendable {
 }
 
 public struct Viewer: Hashable, Codable, Sendable {
+    public var showRulesOnEntry: Bool = false
+    public var submitLabel: String = "Submit bid"
     public var staffId: Int
     public var isManager: Bool
     public var banner: Banner?
@@ -237,6 +240,7 @@ public struct Review: Hashable, Codable, Sendable, Identifiable {
 }
 
 public struct ManagerPanel: Hashable, Codable, Sendable {
+    public var heading: String = "Bidding status"
     public var message: String?
     public var canOpen: Bool
     /// The first bid waiting for a decision, if any (same as `reviews.first`).
@@ -409,6 +413,7 @@ extension Viewer {
         staffId = try c.decode(Int.self, forKey: .staffId)
         isManager = try c.decode(Bool.self, forKey: .isManager)
         banner = try c.decodeIfPresent(Banner.self, forKey: .banner)
+        showRulesOnEntry = try c.decodeIfPresent(Bool.self, forKey: .showRulesOnEntry) ?? false
         canBid = try c.decode(Bool.self, forKey: .canBid)
         allotmentDays = try c.decode(Int.self, forKey: .allotmentDays)
         prefillDates = try c.decode([DayDate].self, forKey: .prefillDates)
@@ -416,6 +421,7 @@ extension Viewer {
         approvedRanges = try c.decode([String].self, forKey: .approvedRanges)
         pendingBidId = try c.decodeIfPresent(Int.self, forKey: .pendingBidId)
         pendingRanges = try c.decode([String].self, forKey: .pendingRanges)
+        submitLabel = try c.decodeIfPresent(String.self, forKey: .submitLabel) ?? "Submit bid"
         lateBid = try c.decodeIfPresent(Bool.self, forKey: .lateBid) ?? false
     }
 }
@@ -437,6 +443,7 @@ extension ManagerPanel {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         message = try c.decodeIfPresent(String.self, forKey: .message)
+        heading = try c.decodeIfPresent(String.self, forKey: .heading) ?? "Bidding status"
         canOpen = try c.decode(Bool.self, forKey: .canOpen)
         review = try c.decodeIfPresent(Review.self, forKey: .review)
         reviews = try c.decodeIfPresent([Review].self, forKey: .reviews) ?? review.map { [$0] } ?? []

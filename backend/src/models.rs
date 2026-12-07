@@ -120,6 +120,10 @@ pub struct CalendarDay {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RoundDetail {
+    #[serde(skip)]
+    pub rules_seen_by: Vec<i64>,
+    /// Name and position of the active bidder in the seniority queue, when bidding is open.
+    pub turn_label: Option<String>,
     pub round: Round,
     pub queue: Vec<QueueEntry>,
     pub calendar: Vec<CalendarDay>,
@@ -142,6 +146,8 @@ pub struct Banner {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Viewer {
+    pub show_rules_on_entry: bool,
+    pub submit_label: String,
     pub staff_id: i64,
     pub is_manager: bool,
     /// None when the caller is not in the queue (a manager).
@@ -161,6 +167,7 @@ pub struct Viewer {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ManagerPanel {
+    pub heading: String,
     pub message: Option<String>,
     pub can_open: bool,
     /// The first bid waiting for a decision, if any (same as `reviews[0]`).

@@ -38,7 +38,7 @@ public final class RoundDetailViewModel {
     public var isManager: Bool { me.isManager }
     public var canBid: Bool { detail?.viewer.canBid ?? false }
 
-    public var counterText: String { "\(selection.count) of \(allotment) days" }
+    public var counterText: String { "\(selection.count) of \(allotment) selected" }
     public var canSubmit: Bool { canBid && !selection.isEmpty && selection.count <= allotment && !isWorking }
 
     public func calendarInfo(for day: DayDate) -> CalendarDay? {

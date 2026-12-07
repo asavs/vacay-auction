@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using VacayAuction.Core.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
@@ -14,6 +15,8 @@ public sealed partial class RoundDetailPage : Page
     private CalendarView? _calendar;
     private string _calendarKey = "";
     private bool _suppressSelectionEvents;
+    private bool _rulesPrompted;
+    private bool _rulesOpen;
 
     public RoundDetailPage()
     {
@@ -52,6 +55,7 @@ public sealed partial class RoundDetailPage : Page
     // Defensive: if the page is re-added to the tree after an Unloaded, resume.
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _ = PromptForRulesAsync();
         if (_timer is null && ViewModel.RoundId != 0)
         {
             ViewModel.DetailUpdated -= OnDetailUpdated;
@@ -95,13 +99,62 @@ public sealed partial class RoundDetailPage : Page
 
     // ---- Buttons -----------------------------------------------------------
 
-    private async void OnRefreshClick(object sender, RoutedEventArgs e) => await ViewModel.RefreshAsync();
+    private async void OnPullToRefresh(RefreshContainer sender, RefreshRequestedEventArgs args)
+    {
+        var deferral = args.GetDeferral();
+        try { await ViewModel.RefreshAsync(silent: true); }
+        finally { deferral.Complete(); }
+    }
 
-    private async void OnOpenClick(object sender, RoutedEventArgs e) => await ViewModel.OpenAsync();
+    private async void OnOpenClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Open bidding?",
+            Content = "The first person’s turn starts now. Year settings will be locked.",
+            PrimaryButtonText = "Open bidding",
+            CloseButtonText = "Cancel",
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) await ViewModel.OpenAsync();
+    }
 
-    private async void OnApproveClick(object sender, RoutedEventArgs e) => await ViewModel.ApproveAsync();
+    private async void OnApproveClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ReviewItemViewModel review }) await ViewModel.ApproveAsync(review.BidId);
+    }
 
-    private async void OnReturnClick(object sender, RoutedEventArgs e) => await ViewModel.ReturnAsync();
+    private async void OnWithdrawClick(object sender, RoutedEventArgs e) => await ViewModel.WithdrawAsync();
+
+    private async void OnReturnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ReviewItemViewModel review }) return;
+        var note = new TextBox { Header = "What needs to change?", AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Request changes",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = review.StaffName, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = review.Dates, TextWrapping = TextWrapping.Wrap },
+                    note,
+                },
+            },
+            PrimaryButtonText = "Send",
+            CloseButtonText = "Cancel",
+            IsPrimaryButtonEnabled = false,
+        };
+        note.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(note.Text);
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await ViewModel.ReturnAsync(review.BidId, note.Text.Trim());
+        }
+    }
 
     private async void OnSubmitClick(object sender, RoutedEventArgs e) => await ViewModel.SubmitAsync();
 
@@ -111,8 +164,8 @@ public sealed partial class RoundDetailPage : Page
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "Skip current person?",
-            Content = $"Skip {who}? They lose their turn this round and the next person in seniority order is up.",
+            Title = $"Skip {who}?",
+            Content = "This ends their turn. They can still bid on available dates later.",
             PrimaryButtonText = "Skip",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
@@ -124,18 +177,67 @@ public sealed partial class RoundDetailPage : Page
         }
     }
 
+    private async void OnRulesClick(object sender, RoutedEventArgs e) => await ShowRulesAsync();
+
+    private async Task PromptForRulesAsync()
+    {
+        if (IsLoaded && !_rulesPrompted && ViewModel.Detail?.Viewer.ShowRulesOnEntry == true)
+            await ShowRulesAsync();
+    }
+
+    private async Task ShowRulesAsync()
+    {
+        if (_rulesOpen || XamlRoot is null || ViewModel.Detail is not { } detail) return;
+        _rulesOpen = true;
+        try
+        {
+            await new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "Round rules",
+                Content = new ScrollViewer { Content = new TextBlock { Text = ViewModel.Rules, TextWrapping = TextWrapping.Wrap } },
+                CloseButtonText = "Done",
+            }.ShowAsync();
+            if (detail.Viewer.ShowRulesOnEntry)
+            {
+                _rulesPrompted = true;
+                await AppServices.Session.Api.MarkRulesSeenAsync(detail.Round.Id);
+            }
+        }
+        catch (Exception ex) { ViewModel.ShowError(ex.Message); }
+        finally { _rulesOpen = false; }
+    }
+
+    private async void OnTeamCalendarClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.Detail is not { } detail) return;
+        await new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Team calendar",
+            Content = new TeamCalendar(detail),
+            CloseButtonText = "Done",
+        }.ShowAsync();
+    }
+
     // ---- View-model -> view sync -------------------------------------------
 
     private void OnDetailUpdated(object? sender, EventArgs e)
     {
         MyStatusBar.Severity = ViewModel.MyStatusTone switch
         {
-            StatusTone.Success => InfoBarSeverity.Success,
-            StatusTone.Warning => InfoBarSeverity.Warning,
-            StatusTone.Error => InfoBarSeverity.Error,
+            "success" => InfoBarSeverity.Success,
+            "warning" => InfoBarSeverity.Warning,
+            "error" => InfoBarSeverity.Error,
             _ => InfoBarSeverity.Informational,
         };
 
+        _ = PromptForRulesAsync();
+        ManagerCalendar.Visibility = ViewModel.Detail is { Round.Status: not RoundStatus.Draft }
+            ? Visibility.Visible : Visibility.Collapsed;
+        EmptyQueue.Visibility = ViewModel.Queue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SkipButton.Content = $"Skip {ViewModel.CurrentPersonName}";
+        ManagerCalendarLabel.Text = ViewModel.Reviews.Count > 0 ? "View requested dates" : "Team calendar";
         SyncCalendar();
     }
 

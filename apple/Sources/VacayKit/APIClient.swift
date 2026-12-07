@@ -66,6 +66,10 @@ public enum API {
         Endpoint(method: .get, path: "/api/rounds/\(id)")
     }
 
+    public static func markRulesSeen(_ id: Int) -> Endpoint<Bool> {
+        Endpoint(method: .put, path: "/api/rounds/\(id)/rules-seen")
+    }
+
     public static func openRound(_ id: Int) -> Endpoint<RoundDetail> {
         Endpoint(method: .post, path: "/api/rounds/\(id)/open")
     }

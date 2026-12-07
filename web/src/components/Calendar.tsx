@@ -24,7 +24,7 @@ interface Props {
 }
 
 const EMPTY: ReadonlySet<IsoDate> = new Set();
-/** Every month is drawn with six week rows, so the height never changes between months. */
+/** Keep the bidding grid steady while the user picks dates. */
 const CELLS = 42;
 /** A programmatic scroll owns the strip for at most this long (it can be interrupted). */
 const PROGRAMMATIC_MS = 1200;
@@ -164,15 +164,19 @@ export const Calendar = memo(function Calendar({
     return selectable ? `${MONTHS[m]}, ${n} picked` : `${MONTHS[m]}, ${plural(n, "day")}`;
   };
 
+  const legend = (
+    <div className="cal-legend">
+      {selectable && <span><i className="sw sw-selected" />Selected</span>}
+      {highlight.size > 0 && <span><i className="sw sw-highlight" />{highlightLabel}</span>}
+      <span><i className="sw sw-count" />Partly booked</span>
+      <span><i className="sw sw-full" />Full</span>
+      {anyBlocked && <span><i className="sw sw-blocked" />Not available</span>}
+    </div>
+  );
+
   return (
-    <div className="calendar" data-per-page={perPage} style={{ "--per-page": perPage } as CSSProperties}>
-      <div className="cal-legend">
-        {selectable && <span><i className="sw sw-selected" />Your pick</span>}
-        {highlight.size > 0 && <span><i className="sw sw-highlight" />{highlightLabel}</span>}
-        <span><i className="sw sw-count" />Partly taken (count)</span>
-        <span><i className="sw sw-full" />Full</span>
-        {anyBlocked && <span><i className="sw sw-blocked" />Not available</span>}
-      </div>
+    <div className={selectable ? "calendar" : "calendar calendar-readonly"} data-per-page={perPage} style={{ "--per-page": perPage } as CSSProperties}>
+      {selectable && legend}
 
       <div className="cal-nav">
         {/* aria-disabled rather than disabled, so keyboard focus is not dropped at January or December. */}
@@ -211,6 +215,8 @@ export const Calendar = memo(function Calendar({
                 {dates.map((iso, i) => {
                   const info = byDate.get(iso);
                   const isSel = selected.has(iso);
+                  const isHighlighted = highlight.has(iso);
+                  const showCount = info && !info.full && info.count > 0 && !isSel && !isHighlighted;
                   const isBlocked = !!info?.blocked;
                   const isFull = !!info?.full;
                   const hasNames = !!info && info.names.length > 0;
@@ -218,13 +224,13 @@ export const Calendar = memo(function Calendar({
                     "cal-day",
                     isSel && "is-selected",
                     isBlocked ? "is-blocked" : isFull && "is-full",
-                    info && !isFull && info.count > 0 && "has-count",
-                    highlight.has(iso) && "is-highlight",
+                    showCount && "has-count",
+                    isHighlighted && "is-highlight",
                   ].filter(Boolean).join(" ");
                   const content = (
                     <>
                       <span className="cal-num">{i + 1}</span>
-                      <span className="cal-count">{info && !info.full && info.count > 0 ? info.count : ""}</span>
+                      {showCount && <span className="cal-count">{info.count}</span>}
                     </>
                   );
                   return selectable ? (
@@ -251,7 +257,7 @@ export const Calendar = memo(function Calendar({
                     </div>
                   );
                 })}
-                {Array.from({ length: CELLS - lead - dates.length }, (_, i) => (
+                {selectable && Array.from({ length: CELLS - lead - dates.length }, (_, i) => (
                   <div className="cal-pad" key={`end${i}`} />
                 ))}
               </div>
@@ -259,6 +265,7 @@ export const Calendar = memo(function Calendar({
           );
         })}
       </div>
+      {!selectable && legend}
     </div>
   );
 });
