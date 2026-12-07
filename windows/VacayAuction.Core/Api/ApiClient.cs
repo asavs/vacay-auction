@@ -62,6 +62,9 @@ public sealed class ApiClient : IDisposable
 
     // ---- Rounds ------------------------------------------------------------
 
+    public Task<YearHome> GetYearHomeAsync(CancellationToken ct = default) =>
+        SendAsync<YearHome>(HttpMethod.Get, "api/years", null, requireAuth: true, ct);
+
     public Task<List<Round>> GetRoundsAsync(CancellationToken ct = default) =>
         SendAsync<List<Round>>(HttpMethod.Get, "api/rounds", null, requireAuth: true, ct);
 

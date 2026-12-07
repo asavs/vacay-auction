@@ -45,6 +45,10 @@ public enum API {
         Endpoint(method: .get, path: "/api/me")
     }
 
+    public static func yearHome() -> Endpoint<YearHome> {
+        Endpoint(method: .get, path: "/api/years")
+    }
+
     public static func listRounds() -> Endpoint<[Round]> {
         Endpoint(method: .get, path: "/api/rounds")
     }

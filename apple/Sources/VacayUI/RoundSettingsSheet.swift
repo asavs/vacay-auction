@@ -29,9 +29,9 @@ struct RoundSettingsSheet: View {
                     Section { ErrorText(message: errorMessage) }
                 }
                 Section {
-                    TextField("Name", text: $form.name, prompt: Text("\(String(form.year)) vacation bid"))
-                    Stepper("Year: \(String(form.year))", value: $form.year, in: 2000...2100)
-                    Stepper("Most people off per day: \(form.maxOffPerDay)", value: $form.maxOffPerDay, in: 1...50)
+                    TextField("Name (optional)", text: $form.name, prompt: Text("\(String(form.year)) vacation bid"))
+                    Stepper("Year: \(String(form.year))", value: $form.year, in: 1900...9999)
+                    Stepper("People off per day: \(form.maxOffPerDay)", value: $form.maxOffPerDay, in: 1...50)
                 }
                 Section("Approval") {
                     Picker("Approval", selection: $form.approval) {
@@ -58,17 +58,17 @@ struct RoundSettingsSheet: View {
                         }
                     }
                 }
-                Section("Who's off") {
-                    Toggle("Staff can see names", isOn: $form.showNames)
+                Section("Calendar privacy") {
+                    Toggle("Show names to staff", isOn: $form.showNames)
                 }
-                Section("Different limits") {
+                Section("Date-specific limits") {
                     ForEach(Array(form.exceptions.enumerated()), id: \.offset) { index, limit in
                         DayLimitRow(limit: limit) { form.exceptions.remove(at: index) }
                     }
                     .onDelete { form.exceptions.remove(atOffsets: $0) }
                     Button {
                         addingDates = true
-                    } label: { Label("Add dates", systemImage: "plus") }
+                    } label: { Label("Set a date-specific limit", systemImage: "plus") }
                 }
             }
             .formStyle(.grouped)
@@ -100,7 +100,9 @@ struct RoundSettingsSheet: View {
                 AddDayLimitSheet(year: form.year) { form.addException($0) }
             }
         }
+        #if os(macOS)
         .frame(minWidth: 400, minHeight: 560)
+        #endif
     }
 }
 

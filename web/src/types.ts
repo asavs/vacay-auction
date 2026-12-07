@@ -14,6 +14,12 @@ export interface Staff {
 
 export type RoundStatus = "draft" | "open" | "closed";
 
+export interface YearHomeData {
+  years: { id: number; year: number }[];
+  home_id: number | null;
+  next_year: number | null;
+}
+
 export interface Round {
   id: number;
   name: string;

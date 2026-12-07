@@ -1,7 +1,7 @@
 // Typed API client. Every backend call goes through here, so the base path and
 // the prototype auth header (X-Staff-Id) live in exactly one place.
 
-import type { Bid, IsoDate, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff } from "./types";
+import type { Bid, IsoDate, NewRound, NewStaff, Round, RoundDetail, RoundUpdate, Staff, YearHomeData } from "./types";
 
 // Relative: same origin in production (backend serves dist/ at /),
 // proxied to http://localhost:18427 by the Vite dev server.
@@ -87,9 +87,26 @@ export const api = {
   me: () => request<Staff>("GET", "/me"),
   myFeed: () => request<{ path: string; scope: "personal" | "unit" }>("GET", "/me/feed"),
 
-  listRounds: () => request<Round[]>("GET", "/rounds"),
+  yearHome: async (me: Staff): Promise<YearHomeData> => {
+    try {
+      return await request<YearHomeData>("GET", "/years");
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 404) throw err;
+      // Older servers expose only the newest-first list of rounds.
+      const rounds = await request<Round[]>("GET", "/rounds");
+      const preferred = rounds.find(r => r.status === "open") ?? rounds.find(r => r.status === "closed") ?? rounds[0];
+      const years = [...new Set(rounds.map(r => r.year))].map(year => {
+        const candidates = rounds.filter(r => r.year === year);
+        const r = candidates.find(r => r.status === "open") ?? candidates.find(r => r.status === "closed") ?? candidates[0];
+        return { id: r.id, year };
+      });
+      return { years, home_id: preferred?.id ?? null,
+        next_year: me.role === "manager" ? (years[0]?.year ?? new Date().getFullYear()) + 1 : null };
+    }
+  },
   createRound: (round: NewRound) => request<Round>("POST", "/rounds", round),
   updateRound: (id: number, changes: RoundUpdate) => request<Round>("PUT", `/rounds/${id}`, changes),
+  markRulesSeen: (id: number) => request<boolean>("PUT", `/rounds/${id}/rules-seen`),
   getRound: (id: number) => request<RoundDetail>("GET", `/rounds/${id}`),
   openRound: (id: number) => request<RoundDetail>("POST", `/rounds/${id}/open`),
   skipCurrent: (roundId: number) => request<RoundDetail>("POST", `/rounds/${roundId}/skip`),

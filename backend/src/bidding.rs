@@ -138,6 +138,34 @@ pub fn list_rounds(conn: &Connection) -> Result<Vec<Round>> {
     rows.into_iter().map(|r| finish_round(conn, r)).collect()
 }
 
+/// The picker has one destination per year. Older databases can have several
+/// rounds in a year. Prefer its open round, then its latest closed round.
+pub fn year_home(conn: &Connection, manager: bool) -> Result<YearHome> {
+    let mut stmt = conn.prepare(
+        "SELECT id, year FROM rounds WHERE ?1 OR status != 'draft'
+         ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'closed' THEN 1 ELSE 2 END,
+                  year DESC, id DESC",
+    )?;
+    let rows = stmt.query_map([manager], |r| Ok(VacationYear { id: r.get(0)?, year: r.get(1)? }))?;
+    let mut by_year = BTreeMap::new();
+    let mut home_id = None;
+    for row in rows {
+        let item = row?;
+        home_id.get_or_insert(item.id);
+        by_year.entry(item.year).or_insert(item);
+    }
+    let years: Vec<_> = by_year.into_values().rev().collect();
+    let last = years.first().map_or_else(|| Utc::now().year(), |item| item.year);
+    let next_year = (manager && last < 9999).then_some(last + 1);
+    Ok(YearHome { years, home_id, next_year })
+}
+
+fn require_unused_year(conn: &Connection, year: i32) -> Result<()> {
+    let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM rounds WHERE year = ?1)", [year], |r| r.get(0))?;
+    if exists { return Err(Error::Conflict(format!("A vacation year already exists for {year}."))); }
+    Ok(())
+}
+
 pub fn get_round(conn: &Connection, id: i64) -> Result<Round> {
     let round = conn
         .query_row(&format!("SELECT {ROUND_COLS} FROM rounds WHERE id = ?1"), [id], round_from_row)
@@ -258,6 +286,7 @@ pub fn create_round(conn: &Connection, new: NewRound) -> Result<Round> {
     };
     settings.check()?;
     let tx = conn.unchecked_transaction()?;
+    require_unused_year(&tx, settings.year)?;
     tx.execute(
         "INSERT INTO rounds (name, year, status, max_off_per_day, current_staff_id) VALUES (?1, ?2, 'draft', ?3, NULL)",
         params![settings.name, settings.year, settings.max_off_per_day],
@@ -272,10 +301,7 @@ pub fn create_round(conn: &Connection, new: NewRound) -> Result<Round> {
 pub fn update_round(conn: &Connection, round_id: i64, upd: RoundUpdate) -> Result<Round> {
     let round = get_round(conn, round_id)?;
     if round.status != "draft" {
-        return Err(Error::Conflict(format!(
-            "this round is {}; its settings can only be changed while it is a draft",
-            round.status
-        )));
+        return Err(Error::Conflict("Year settings are locked once bidding opens.".into()));
     }
     let mut settings = Settings {
         name: upd.name.unwrap_or(round.name),
@@ -288,6 +314,7 @@ pub fn update_round(conn: &Connection, round_id: i64, upd: RoundUpdate) -> Resul
     };
     settings.check()?;
     let tx = conn.unchecked_transaction()?;
+    if settings.year != round.year { require_unused_year(&tx, settings.year)?; }
     settings.save(&tx, round_id)?;
     tx.commit()?;
     get_round(conn, round_id)
@@ -796,6 +823,46 @@ mod tests {
     }
 
     #[test]
+    fn home_follows_bidding_and_respects_draft_visibility() {
+        let (conn, draft, _) = setup();
+        assert_eq!(year_home(&conn, false).unwrap().home_id, None);
+        assert_eq!(year_home(&conn, true).unwrap().home_id, Some(draft));
+        let insert = |year, status: &str| {
+            conn.execute("INSERT INTO rounds (year, name, status, max_off_per_day) VALUES (?1, 'Vacation', ?2, 2)",
+                         params![year, status]).unwrap();
+            conn.last_insert_rowid()
+        };
+        let closed = insert(2025, "closed");
+        assert_eq!(year_home(&conn, true).unwrap().home_id, Some(closed));
+        // A legacy database may also contain two rounds in one year.
+        insert(2026, "closed");
+        let open = insert(2026, "open");
+        let home = year_home(&conn, true).unwrap();
+        assert_eq!(home.home_id, Some(open));
+        assert_eq!(home.years.iter().map(|r| r.year).collect::<Vec<_>>(), [2027, 2026, 2025]);
+        assert_eq!(home.years[1].id, open);
+        assert_eq!(home.next_year, Some(2028));
+        let staff = year_home(&conn, false).unwrap();
+        assert_eq!(staff.years.len(), 2);
+        assert_eq!(staff.next_year, None);
+        conn.execute("UPDATE rounds SET status = 'closed' WHERE id = ?1", [open]).unwrap();
+        assert_eq!(year_home(&conn, false).unwrap().home_id, Some(open));
+    }
+
+    #[test]
+    fn a_vacation_year_cannot_be_created_or_moved_onto_an_existing_year() {
+        let (conn, _, _) = setup();
+        let create = |year: i32| create_round(&conn, serde_json::from_value(serde_json::json!({
+            "year": year, "name": "Vacation", "max_off_per_day": 2
+        })).unwrap());
+        assert!(matches!(create(2027), Err(Error::Conflict(_))));
+        let next = create(2028).unwrap();
+        let duplicate = serde_json::from_value(serde_json::json!({"year": 2027})).unwrap();
+        assert!(matches!(update_round(&conn, next.id, duplicate), Err(Error::Conflict(_))));
+        assert_eq!(get_round(&conn, next.id).unwrap().year, 2028);
+    }
+
+    #[test]
     fn seed_matches_contract() {
         let (conn, round_id, staff) = setup();
         let all = list_staff(&conn).unwrap();
@@ -950,6 +1017,7 @@ mod tests {
     }
 
     fn round_with(conn: &Connection, extra: serde_json::Value) -> i64 {
+        conn.execute("UPDATE rounds SET year = 2026 WHERE id = 1", []).unwrap();
         let mut body = serde_json::json!({ "name": "Test", "year": 2027, "max_off_per_day": 2 });
         body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         create_round(conn, serde_json::from_value(body).unwrap()).unwrap().id

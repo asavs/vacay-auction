@@ -8,8 +8,7 @@ import { useFlash } from "./flash";
 import { navigate } from "./nav";
 import type { Staff } from "./types";
 import { Picker } from "./views/Picker";
-import { RoundList } from "./views/RoundList";
-import { RoundView } from "./views/RoundView";
+import { YearHome } from "./views/YearHome";
 import { StaffAdmin } from "./views/StaffAdmin";
 
 function useHash(): string {
@@ -98,10 +97,10 @@ export function App() {
   const isManager = me.role === "manager";
   const roundMatch = hash.match(/^#\/rounds\/(\d+)$/);
 
-  let page;
-  if (roundMatch) page = <RoundView key={roundMatch[1]} roundId={Number(roundMatch[1])} />;
-  else if (hash === "#/staff" && isManager) page = <StaffAdmin />;
-  else page = <RoundList me={me} onSwitchUser={switchUser} />;
-
-  return <main className={`page${roundMatch ? " page-wide" : ""}`}>{page}</main>;
+  const inSettings = hash === "#/settings";
+  const inStaff = hash === "#/staff" && isManager;
+  return <main className={inSettings || inStaff ? "page" : "page page-wide"}>
+    {inStaff ? <StaffAdmin /> : <YearHome key={me.id} me={me} settings={inSettings} onSwitchProfile={switchUser}
+      requestedId={roundMatch ? Number(roundMatch[1]) : undefined} />}
+  </main>;
 }

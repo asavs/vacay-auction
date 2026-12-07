@@ -2,7 +2,7 @@ import SwiftUI
 import VacayKit
 
 /// App root shared by iOS and macOS: "who are you?" picker until a staff member is chosen,
-/// then the rounds list.
+/// then the team’s bidding year.
 public struct RootView: View {
     @State private var session: SessionStore
 
@@ -14,7 +14,7 @@ public struct RootView: View {
         Group {
             if let user = session.currentUser {
                 NavigationStack {
-                    RoundsListView(session: session, me: user)
+                    YearHomeView(session: session, me: user)
                 }
                 // New identity → fresh view models.
                 .id(user.id)

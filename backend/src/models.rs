@@ -22,6 +22,19 @@ impl Staff {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct VacationYear {
+    pub id: i64,
+    pub year: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct YearHome {
+    pub years: Vec<VacationYear>,
+    pub home_id: Option<i64>,
+    pub next_year: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Round {
     pub id: i64,
     pub name: String,

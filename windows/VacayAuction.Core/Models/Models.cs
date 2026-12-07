@@ -51,6 +51,9 @@ public sealed record Staff
     public bool IsManager => Role == StaffRole.Manager;
 }
 
+public sealed record VacationYear(int Id, int Year);
+public sealed record YearHome(IReadOnlyList<VacationYear> Years, int? HomeId, int? NextYear);
+
 public sealed record Round
 {
     public int Id { get; init; }

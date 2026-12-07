@@ -1,4 +1,4 @@
-// Round settings form: the "New round" sheet, and "Edit settings" on a draft round.
+// Round settings form: the "Add vacation year" sheet, and "Edit settings" on a draft round.
 // Creates with POST /api/rounds, saves a draft with PUT /api/rounds/{id}. The backend checks
 // everything (overlapping dates, years, limits) and its message is shown as it comes.
 
@@ -30,7 +30,7 @@ interface Form {
   exceptions: DayLimit[];
 }
 
-function initialForm(round: Round | undefined): Form {
+function initialForm(round: Round | undefined, initialYear?: number): Form {
   if (round) {
     return {
       name: round.name,
@@ -45,7 +45,7 @@ function initialForm(round: Round | undefined): Form {
   }
   return {
     name: "",
-    year: String(new Date().getFullYear() + 1),
+    year: String(initialYear ?? new Date().getFullYear() + 1),
     maxOff: "2",
     approval: "manager",
     limitTurns: true,
@@ -62,15 +62,16 @@ function whoOff(n: number): string {
   return `Up to ${n} people off`;
 }
 
-export function RoundSettingsSheet({ open, round, onClose, onSaved }: {
+export function RoundSettingsSheet({ open, round, initialYear, onClose, onSaved }: {
   open: boolean;
   /** Set to edit this draft; leave out to create a new round. */
   round?: Round;
+  initialYear?: number;
   onClose: () => void;
   onSaved: (round: Round) => void;
 }) {
   const { showMessage, showError } = useFlash();
-  const [form, setForm] = useState<Form>(() => initialForm(round));
+  const [form, setForm] = useState<Form>(() => initialForm(round, initialYear));
   const [wasOpen, setWasOpen] = useState(open);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,7 +79,7 @@ export function RoundSettingsSheet({ open, round, onClose, onSaved }: {
   // Start from the round's current settings (or the defaults) each time the sheet opens.
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setForm(initialForm(round));
+    if (open) setForm(initialForm(round, initialYear));
   }
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -109,17 +110,17 @@ export function RoundSettingsSheet({ open, round, onClose, onSaved }: {
 
   return (
     <>
-      <Sheet title={round ? "Edit settings" : "New round"} open={open} onClose={onClose}
+      <Sheet title={round ? "Edit settings" : "Add vacation year"} open={open} onClose={onClose}
         confirmLabel={round ? "Save" : "Create"} onConfirm={save} confirmDisabled={busy}>
         <div className="list form-list">
-          <Field label="Name">
+          <Field label="Name (optional)">
             <input autoComplete="off" placeholder={defaultName} value={form.name} onChange={(e) => set("name", e.target.value)} />
           </Field>
           <Field label="Year">
             <input type="number" required min={1900} max={9999} inputMode="numeric" value={form.year}
               onChange={(e) => set("year", e.target.value)} />
           </Field>
-          <Field label="Most people off per day">
+          <Field label="People off per day">
             <input type="number" required min={1} inputMode="numeric" value={form.maxOff}
               onChange={(e) => set("maxOff", e.target.value)} />
           </Field>
@@ -150,15 +151,15 @@ export function RoundSettingsSheet({ open, round, onClose, onSaved }: {
           )}
         </div>
 
-        <h2 className="section-head">Who's off</h2>
+        <h2 className="section-head">Calendar privacy</h2>
         <div className="list form-list">
-          <Field label="Staff can see names">
+          <Field label="Show names to staff">
             <input type="checkbox" role="switch" className="switch" checked={form.showNames}
               onChange={(e) => set("showNames", e.target.checked)} />
           </Field>
         </div>
 
-        <h2 className="section-head">Different limits</h2>
+        <h2 className="section-head">Date-specific limits</h2>
         <div className="list">
           {form.exceptions.map((e, i) => (
             <div key={`${e.start_date}-${i}`} className="list-item">
@@ -175,7 +176,7 @@ export function RoundSettingsSheet({ open, round, onClose, onSaved }: {
           ))}
           <button type="button" className="list-item list-action" onClick={() => setAdding(true)}>
             <Icon name="plus" className="item-icon" size={20} />
-            <span className="item-main">Add dates</span>
+            <span className="item-main">Set a date-specific limit</span>
           </button>
         </div>
       </Sheet>

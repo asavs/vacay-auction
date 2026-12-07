@@ -35,6 +35,17 @@ public enum RoundStatus: String, Codable, Sendable {
     case closed
 }
 
+public struct VacationYear: Identifiable, Codable, Sendable {
+    public let id: Int
+    public let year: Int
+}
+
+public struct YearHome: Codable, Sendable {
+    public let years: [VacationYear]
+    public let homeId: Int?
+    public let nextYear: Int?
+}
+
 public struct Round: Identifiable, Hashable, Codable, Sendable {
     public var id: Int
     public var name: String

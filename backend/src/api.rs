@@ -143,6 +143,7 @@ pub fn router(state: AppState) -> Router {
         .route("/staff", get(list_staff).post(create_staff))
         .route("/me", get(me))
         .route("/me/feed", get(my_feed))
+        .route("/years", get(year_home))
         .route("/rounds", get(list_rounds).post(create_round))
         .route("/rounds/{id}", get(get_round).put(update_round))
         .route("/rounds/{id}/open", post(open_round))
@@ -195,8 +196,16 @@ async fn serve_feed(State(st): State<AppState>, Path(file): Path<String>) -> Res
     }
 }
 
-async fn list_rounds(State(st): State<AppState>, _caller: Caller) -> ApiResult<Json<Vec<Round>>> {
-    st.with_fresh_db(bidding::list_rounds).map(Json)
+async fn year_home(State(st): State<AppState>, caller: Caller) -> ApiResult<Json<YearHome>> {
+    st.with_fresh_db(|conn| bidding::year_home(conn, caller.0.is_manager())).map(Json)
+}
+
+async fn list_rounds(State(st): State<AppState>, caller: Caller) -> ApiResult<Json<Vec<Round>>> {
+    let mut rounds = st.with_fresh_db(bidding::list_rounds)?;
+    if !caller.0.is_manager() {
+        rounds.retain(|round| round.status != "draft");
+    }
+    Ok(Json(rounds))
 }
 
 async fn create_round(
