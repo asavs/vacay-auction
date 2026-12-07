@@ -147,6 +147,13 @@ export interface NewStaff {
   role: Role;
 }
 
+/** Someone waiting for the manager to approve their request to join. */
+export interface JoinRequest {
+  id: number;
+  name: string;
+  email: string;
+}
+
 export interface NewRound {
   name: string;
   year: number;

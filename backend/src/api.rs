@@ -70,6 +70,7 @@ impl From<Error> for ApiError {
             Error::NotFound(_) => StatusCode::NOT_FOUND,
             Error::BadRequest(_) => StatusCode::BAD_REQUEST,
             Error::Forbidden(_) => StatusCode::FORBIDDEN,
+            Error::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Error::Conflict(_) => StatusCode::CONFLICT,
             Error::Db(err) => {
                 eprintln!("database error: {err}");
@@ -103,6 +104,7 @@ type ApiResult<T> = Result<T, ApiError>;
 // ---------------------------------------------------------------- auth
 
 /// The caller, identified by the `X-Staff-Id` header. Missing/unknown → 401.
+/// A manager whose passcode is set must also send it in `X-Staff-Passcode`.
 pub struct Caller(pub Staff);
 
 impl Caller {
@@ -129,9 +131,8 @@ impl FromRequestParts<AppState> for Caller {
             .ok()
             .and_then(|s| s.trim().parse().ok())
             .ok_or_else(|| unauthorized("X-Staff-Id must be an integer staff id"))?;
-        let staff = state
-            .with_db(|c| bidding::get_staff(c, id))?
-            .ok_or_else(|| unauthorized("unknown staff id"))?;
+        let passcode = parts.headers.get("x-staff-passcode").and_then(|v| v.to_str().ok());
+        let staff = state.with_db(|c| bidding::authenticate(c, id, passcode))?;
         Ok(Caller(staff))
     }
 }
@@ -141,7 +142,12 @@ impl FromRequestParts<AppState> for Caller {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/staff", get(list_staff).post(create_staff))
+        .route("/join", post(join))
+        .route("/join-requests", get(list_join_requests))
+        .route("/join-requests/{id}/approve", post(approve_join))
+        .route("/join-requests/{id}/reject", post(reject_join))
         .route("/me", get(me))
+        .route("/me/passcode", axum::routing::put(set_passcode))
         .route("/me/feed", get(my_feed))
         .route("/years", get(year_home))
         .route("/rounds", get(list_rounds).post(create_round))
@@ -174,6 +180,57 @@ async fn create_staff(
 
 async fn me(caller: Caller) -> Json<Staff> {
     Json(caller.0)
+}
+
+/// Ask to be added to the list. Open to anyone; the manager approves it.
+async fn join(
+    State(st): State<AppState>,
+    body: Result<Json<NewJoin>, JsonRejection>,
+) -> ApiResult<(StatusCode, Json<JoinRequest>)> {
+    let Json(body) = body?;
+    let request = st.with_db(|c| bidding::request_to_join(c, body))?;
+    Ok((StatusCode::CREATED, Json(request)))
+}
+
+async fn list_join_requests(
+    State(st): State<AppState>,
+    caller: Caller,
+) -> ApiResult<Json<Vec<JoinRequest>>> {
+    caller.require_manager()?;
+    st.with_db(bidding::list_join_requests).map(Json)
+}
+
+async fn approve_join(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<Staff>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    st.with_db(|c| bidding::approve_join(c, id)).map(Json)
+}
+
+async fn reject_join(
+    State(st): State<AppState>,
+    caller: Caller,
+    id: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<bool>> {
+    caller.require_manager()?;
+    let Path(id) = id?;
+    st.with_db(|c| bidding::reject_join(c, id))?;
+    Ok(Json(true))
+}
+
+/// Set or clear this manager's sign-in passcode.
+async fn set_passcode(
+    State(st): State<AppState>,
+    caller: Caller,
+    body: Result<Json<PasscodeRequest>, JsonRejection>,
+) -> ApiResult<Json<bool>> {
+    caller.require_manager()?;
+    let Json(body) = body?;
+    st.with_db(|c| bidding::set_manager_passcode(c, caller.0.id, body.passcode.as_deref()))?;
+    Ok(Json(true))
 }
 
 /// Where the caller's calendar feed lives. Managers get the unit-wide feed.

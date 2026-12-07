@@ -23,8 +23,13 @@ screens = (
      ("Round rules", "Team calendar", "Bidding order", "No staff in the bidding order.", "Withdraw bid")),
     ("calendar legend", (APPLE / "CalendarViews.swift", WEB / "components/Calendar.tsx", WIN / "TeamCalendar.xaml"),
      ("Partly booked", "Full", "Not available")),
-    ("staff form", (APPLE / "StaffAdminView.swift", WEB / "views/StaffAdmin.tsx", WIN / "StaffPage.xaml"),
+    ("staff form", (APPLE / "StaffAdminView.swift", WEB / "components/AddStaffSheet.tsx", WIN / "StaffPage.xaml"),
      ("Add staff", "Seniority rank", "Vacation days")),
+    # Web only so far: people ask to join, and the manager signs in with a passcode.
+    ("joining", (WEB / "views/Picker.tsx", WEB / "components/JoinSheet.tsx"),
+     ("Add my name",)),
+    ("manager sign-in", (WEB / "views/Picker.tsx", WEB / "views/YearHome.tsx"),
+     ("Manager passcode",)),
 )
 
 errors = []

@@ -1,6 +1,6 @@
-// Shared "Add staff" sheet: the manager's staff directory and the profile picker
-// both use it. Creation is a manager action; the picker has no signed-in identity,
-// so it passes the manager's id explicitly (prototype auth, see api.ts).
+// Shared "Add staff" sheet, used from the manager's staff directory.
+// Adding someone directly is a manager action; other people use the join
+// request flow (JoinSheet) instead.
 
 import { useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "../api";
@@ -8,15 +8,13 @@ import { Field } from "./Field";
 import { Sheet } from "./Sheet";
 import type { Role, Staff } from "../types";
 
-export function AddStaffSheet({ open, onClose, onAdded, suggestedRank, asStaffId }: {
+export function AddStaffSheet({ open, onClose, onAdded, suggestedRank }: {
   open: boolean;
   onClose: () => void;
   /** Called after a successful create. The caller decides whether to close. */
   onAdded: (created: Staff) => Promise<void> | void;
   /** Next seniority rank to prefill (the most junior rank + 1). */
   suggestedRank: number;
-  /** Send requests as this staff id (used from the picker, where nobody is signed in). */
-  asStaffId?: number;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -54,7 +52,7 @@ export function AddStaffSheet({ open, onClose, onAdded, suggestedRank, asStaffId
         seniority_rank: parseInt(rank, 10),
         allotment_days: parseInt(allotment, 10),
         role,
-      }, asStaffId);
+      });
       await onAdded(created);
     } catch (err) {
       setError(errorMessage(err));
