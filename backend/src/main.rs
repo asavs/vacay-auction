@@ -15,6 +15,9 @@ async fn main() {
     let web_dir = std::env::var("WEB_DIR").unwrap_or_else(|_| "../web/dist".into());
 
     let conn = db::open(&db_path).unwrap_or_else(|e| panic!("failed to open database {db_path}: {e}"));
+    if db::seed_demo_requested() {
+        db::seed_demo(&conn).unwrap_or_else(|e| panic!("failed to seed demo data: {e}"));
+    }
     let state = api::AppState::new(conn);
 
     // Turn deadlines: skip anyone whose clock ran out. Requests also check

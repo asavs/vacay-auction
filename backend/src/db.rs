@@ -107,6 +107,48 @@ pub fn open_in_memory() -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// True when `SEED_DEMO` asks for demo data on start-up.
+pub fn seed_demo_requested() -> bool {
+    std::env::var("SEED_DEMO").is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
+}
+
+/// Fill the seeded draft round with a believable mid-bidding state, for demos:
+/// two approved bids and one waiting on the manager (set `SEED_DEMO=1`).
+/// Does nothing unless the round is still a fresh draft.
+pub fn seed_demo(conn: &Connection) -> Result<(), String> {
+    use crate::bidding;
+
+    let draft = bidding::list_rounds(conn)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|r| r.status == "draft");
+    let Some(round) = draft else { return Ok(()) };
+    bidding::open_round(conn, round.id).map_err(|e| e.to_string())?;
+
+    let approved: [&[&str]; 2] = [
+        &["2027-07-05", "2027-07-06", "2027-07-07", "2027-07-08", "2027-07-09"],
+        &["2027-07-12", "2027-07-13", "2027-07-14"],
+    ];
+    for dates in approved {
+        let bid = next_person_bids(conn, round.id, dates)?;
+        bidding::approve_bid(conn, bid.id).map_err(|e| e.to_string())?;
+    }
+    // The third person's bid waits on the manager, so the demo has a decision to make.
+    next_person_bids(conn, round.id, &["2027-08-02", "2027-08-03", "2027-08-04"])?;
+    Ok(())
+}
+
+fn next_person_bids(conn: &Connection, round_id: i64, dates: &[&str]) -> Result<crate::models::Bid, String> {
+    use crate::bidding;
+    let detail = bidding::round_detail(conn, round_id).map_err(|e| e.to_string())?;
+    let id = detail.round.current_staff_id.ok_or("demo seed: nobody is on turn")?;
+    let staff = bidding::get_staff(conn, id)
+        .map_err(|e| e.to_string())?
+        .ok_or("demo seed: current staff missing")?;
+    bidding::submit_bid(conn, round_id, &staff, dates.iter().map(|d| d.to_string()).collect())
+        .map_err(|e| e.to_string())
+}
+
 fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
     // CREATE TABLE IF NOT EXISTS leaves older tables alone, so add what they lack.
