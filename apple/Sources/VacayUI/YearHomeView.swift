@@ -8,6 +8,8 @@ struct YearHomeView: View {
     @State private var selectedID: Int?
     @State private var showingCreate = false
     @State private var showingStaff = false
+    @State private var showingActivity = false
+    @State private var showingPasscode = false
     @State private var errorMessage: String?
 
     private var selected: VacationYear? {
@@ -45,6 +47,8 @@ struct YearHomeView: View {
                     }
                     if me.isManager {
                         Button("Staff directory", systemImage: "person.2") { showingStaff = true }
+                        Button("Activity", systemImage: "clock.arrow.circlepath") { showingActivity = true }
+                        Button("Manager passcode", systemImage: "lock") { showingPasscode = true }
                     }
                     Button("Switch profile", systemImage: "person.crop.circle") { session.switchUser() }
                 } label: {
@@ -63,6 +67,10 @@ struct YearHomeView: View {
             }
         }
         .navigationDestination(isPresented: $showingStaff) { StaffAdminView(client: session.client) }
+        .navigationDestination(isPresented: $showingActivity) { ActivityView(client: session.client) }
+        .sheet(isPresented: $showingPasscode) {
+            PasscodeSettingsSheet(session: session)
+        }
         .task {
             await load()
             while !Task.isCancelled {
@@ -89,6 +97,68 @@ struct YearHomeView: View {
             errorMessage = nil
         } catch {
             guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Manager passcode
+
+struct PasscodeSettingsSheet: View {
+    let session: SessionStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("Passcode", text: $draft)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                } footer: {
+                    Text("Asked for whenever someone signs in as the manager. Leave empty to turn it off.")
+                }
+                if let errorMessage {
+                    Section { ErrorText(message: errorMessage) }
+                }
+                Section {
+                    Button("Turn off", role: .destructive) {
+                        Task { await save(nil) }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Manager passcode")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save passcode") {
+                        Task { await save(draft) }
+                    }
+                    .disabled(isSaving || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .frame(minWidth: 380, minHeight: 300)
+    }
+
+    private func save(_ value: String?) async {
+        isSaving = true
+        defer { isSaving = false }
+        let trimmed = value?.trimmingCharacters(in: .whitespaces)
+        do {
+            _ = try await session.client.send(API.setPasscode(trimmed?.isEmpty == false ? trimmed : nil))
+            session.rememberPasscode(trimmed)
+            dismiss()
+        } catch {
             errorMessage = error.localizedDescription
         }
     }

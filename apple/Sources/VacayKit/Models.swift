@@ -269,6 +269,80 @@ public struct NewStaff: Codable, Sendable, Hashable {
     }
 }
 
+/// Ask to be added to the list. No sign-in needed; the manager approves it.
+public struct NewJoin: Codable, Sendable, Hashable {
+    public var name: String
+    public var email: String
+
+    public init(name: String, email: String) {
+        self.name = name
+        self.email = email
+    }
+}
+
+/// Someone waiting for the manager to approve their request to join.
+public struct JoinRequest: Identifiable, Codable, Hashable, Sendable {
+    public var id: Int
+    public var name: String
+    public var email: String
+
+    public init(id: Int, name: String, email: String) {
+        self.id = id
+        self.name = name
+        self.email = email
+    }
+}
+
+/// Changes to a person; omitted fields stay as they are.
+public struct StaffUpdate: Codable, Sendable, Hashable {
+    public var name: String?
+    public var email: String?
+    public var seniorityRank: Int?
+    public var allotmentDays: Int?
+    public var role: Role?
+
+    public init(name: String? = nil, email: String? = nil, seniorityRank: Int? = nil,
+                allotmentDays: Int? = nil, role: Role? = nil) {
+        self.name = name
+        self.email = email
+        self.seniorityRank = seniorityRank
+        self.allotmentDays = allotmentDays
+        self.role = role
+    }
+}
+
+/// Set (or clear, with nil) the manager's sign-in passcode.
+public struct PasscodeUpdate: Codable, Sendable, Hashable {
+    public var passcode: String?
+
+    public init(passcode: String?) {
+        self.passcode = passcode
+    }
+}
+
+/// One line in the manager's activity log.
+public struct ActivityEvent: Identifiable, Codable, Hashable, Sendable {
+    public var id: Int
+    /// RFC 3339, UTC.
+    public var at: String
+    public var actorId: Int?
+    public var actorName: String
+    /// Stable machine key, e.g. "bid.approved".
+    public var action: String
+    public var summary: String
+    public var roundId: Int?
+
+    public init(id: Int, at: String, actorId: Int?, actorName: String, action: String, summary: String, roundId: Int?) {
+        self.id = id
+        self.at = at
+        self.actorId = actorId
+        self.actorName = actorName
+        self.action = action
+        self.summary = summary
+        self.roundId = roundId
+    }
+}
+
 public struct NewRound: Codable, Sendable, Hashable {
     public var name: String
     public var year: Int
