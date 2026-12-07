@@ -16,6 +16,25 @@ public abstract partial class ViewModelBase : ObservableObject
     [ObservableProperty]
     private bool isErrorOpen;
 
+    /// <summary>A short confirmation, e.g. "Added Avery Chen." Bound to an informational InfoBar.</summary>
+    [ObservableProperty]
+    private string statusMessage = "";
+
+    [ObservableProperty]
+    private bool isStatusOpen;
+
+    public void ShowStatus(string message)
+    {
+        StatusMessage = message;
+        IsStatusOpen = true;
+    }
+
+    public void ClearStatus()
+    {
+        IsStatusOpen = false;
+        StatusMessage = "";
+    }
+
     public void ShowError(string message)
     {
         ErrorMessage = message;

@@ -140,6 +140,22 @@ public sealed record ApiError
     public string? Error { get; init; }
 }
 
+/// <summary>Someone waiting for the manager to approve their request to join.</summary>
+public sealed record JoinRequest(int Id, string Name, string Email);
+
+/// <summary>One line in the manager's activity log, newest first.</summary>
+public sealed record ActivityEvent
+{
+    public int Id { get; init; }
+    /// <summary>RFC 3339 UTC timestamp.</summary>
+    public string At { get; init; } = "";
+    public int? ActorId { get; init; }
+    public string ActorName { get; init; } = "";
+    public string Action { get; init; } = "";
+    public string Summary { get; init; } = "";
+    public int? RoundId { get; init; }
+}
+
 // Request bodies.
 
 public sealed record CreateStaffRequest(
@@ -148,6 +164,22 @@ public sealed record CreateStaffRequest(
     int SeniorityRank,
     int AllotmentDays,
     StaffRole Role);
+
+/// <summary>Ask to be added to the list (no sign-in needed).</summary>
+public sealed record JoinRequestRequest(string Name, string Email);
+
+/// <summary>Changes to a person; null fields stay as they are on the server.</summary>
+public sealed record StaffUpdateRequest
+{
+    public string? Name { get; init; }
+    public string? Email { get; init; }
+    public int? SeniorityRank { get; init; }
+    public int? AllotmentDays { get; init; }
+    public StaffRole? Role { get; init; }
+}
+
+/// <summary>Set the manager's passcode, or clear it with null.</summary>
+public sealed record PasscodeRequest(string? Passcode);
 
 public sealed record CreateRoundRequest(string Name, int Year, int MaxOffPerDay);
 

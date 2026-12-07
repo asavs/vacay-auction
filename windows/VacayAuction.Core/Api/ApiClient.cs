@@ -9,13 +9,21 @@ namespace VacayAuction.Core.Api;
 
 /// <summary>
 /// Thin HttpClient wrapper over the vacation-bidding REST API.
-/// Every call except GET /api/staff sends "X-Staff-Id: {StaffId}".
+/// Every call except GET /api/staff and POST /api/join sends "X-Staff-Id: {StaffId}",
+/// and a manager with a passcode also sends "X-Staff-Passcode".
 /// </summary>
 public sealed class ApiClient : IDisposable
 {
     public const string DefaultBaseUrl = "http://localhost:18427";
 
+    /// <summary>The 401 message the server uses when a manager passcode is needed.</summary>
+    public const string PasscodeRequiredMessage = "manager passcode required";
+
     public static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    /// <summary>True when a failed call only needs the manager's passcode.</summary>
+    public static bool IsPasscodeRequired(ApiException ex) =>
+        ex.StatusCode == 401 && string.Equals(ex.Message, PasscodeRequiredMessage, StringComparison.Ordinal);
 
     private HttpClient _http;
 
@@ -30,6 +38,9 @@ public sealed class ApiClient : IDisposable
 
     /// <summary>The "logged in" staff member; sent as X-Staff-Id.</summary>
     public int? StaffId { get; set; }
+
+    /// <summary>The manager's passcode, sent as X-Staff-Passcode when set.</summary>
+    public string? Passcode { get; set; }
 
     /// <summary>Points the client at a different server. Throws ApiException if the URL is invalid.</summary>
     public void SetBaseUrl(string baseUrl)
@@ -59,6 +70,34 @@ public sealed class ApiClient : IDisposable
 
     public Task<Staff> GetMeAsync(CancellationToken ct = default) =>
         SendAsync<Staff>(HttpMethod.Get, "api/me", null, requireAuth: true, ct);
+
+    /// <summary>Ask to be added to the list. No sign-in needed; the manager approves it.</summary>
+    public Task<JoinRequest> JoinAsync(JoinRequestRequest request, CancellationToken ct = default) =>
+        SendAsync<JoinRequest>(HttpMethod.Post, "api/join", request, requireAuth: false, ct);
+
+    public Task<List<JoinRequest>> GetJoinRequestsAsync(CancellationToken ct = default) =>
+        SendAsync<List<JoinRequest>>(HttpMethod.Get, "api/join-requests", null, requireAuth: true, ct);
+
+    public Task<Staff> ApproveJoinAsync(int id, CancellationToken ct = default) =>
+        SendAsync<Staff>(HttpMethod.Post, Path("api/join-requests/{0}/approve", id), null, requireAuth: true, ct);
+
+    public Task<bool> RejectJoinAsync(int id, CancellationToken ct = default) =>
+        SendAsync<bool>(HttpMethod.Post, Path("api/join-requests/{0}/reject", id), null, requireAuth: true, ct);
+
+    /// <summary>Change a person's details; null fields stay as they are.</summary>
+    public Task<Staff> UpdateStaffAsync(int id, StaffUpdateRequest request, CancellationToken ct = default) =>
+        SendAsync<Staff>(HttpMethod.Put, Path("api/staff/{0}", id), request, requireAuth: true, ct);
+
+    public Task<bool> DeleteStaffAsync(int id, CancellationToken ct = default) =>
+        SendAsync<bool>(HttpMethod.Delete, Path("api/staff/{0}", id), null, requireAuth: true, ct);
+
+    /// <summary>Set or clear (null) this manager's sign-in passcode.</summary>
+    public Task<bool> SetMyPasscodeAsync(string? passcode, CancellationToken ct = default) =>
+        SendAsync<bool>(HttpMethod.Put, "api/me/passcode", new PasscodeRequest(passcode), requireAuth: true, ct);
+
+    /// <summary>The manager's activity log, newest first.</summary>
+    public Task<List<ActivityEvent>> GetEventsAsync(CancellationToken ct = default) =>
+        SendAsync<List<ActivityEvent>>(HttpMethod.Get, "api/events", null, requireAuth: true, ct);
 
     // ---- Rounds ------------------------------------------------------------
 
@@ -112,6 +151,10 @@ public sealed class ApiClient : IDisposable
             }
 
             request.Headers.Add("X-Staff-Id", staffId.ToString(CultureInfo.InvariantCulture));
+            if (!string.IsNullOrEmpty(Passcode))
+            {
+                request.Headers.Add("X-Staff-Passcode", Passcode);
+            }
         }
 
         if (body is not null)
