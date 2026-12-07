@@ -52,6 +52,14 @@ Two informal layers sit on top of that:
 | `POST /api/join-requests/{id}/approve` | manager | make the person active |
 | `POST /api/join-requests/{id}/reject` | manager | delete the request |
 | `PUT /api/me/passcode` | manager | set or clear the passcode |
+| `PUT /api/staff/{id}` | manager | partial update: name, email, seniority_rank, allotment_days, role |
+| `DELETE /api/staff/{id}` | manager | remove a person (refused while they have bids or the current turn) |
+| `GET /api/events` | manager | the activity log, newest first (200 entries) |
+
+Every successful change writes one line to `events` in plain words: who did it,
+what they did, and when. The actor's name is copied into the row, so the log
+still reads correctly after a person is removed. A seniority change is refused
+while any round is open because it would reshuffle a queue in progress.
 
 
 ## Status codes

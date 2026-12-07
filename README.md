@@ -50,6 +50,13 @@ informal layers narrow that down:
   signing in as the manager asks for it, and the server rejects every manager
   call without it.
 
+## Activity log
+
+Every change — joins, approvals, round settings, bids, staff edits and removals —
+is written to an activity log in plain words ("Approved Avery Chen’s days.").
+The manager finds it under **Settings → Activity**. The log keeps a person's name
+even after they are removed from the list.
+
 | Method and path | Who | Does |
 | --- | --- | --- |
 | `GET /api/staff` | anyone | Staff list, by seniority |

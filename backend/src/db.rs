@@ -65,6 +65,18 @@ CREATE TABLE IF NOT EXISTS round_limits (
     max_off     INTEGER NOT NULL,
     label       TEXT
 );
+
+-- Who did what, in plain words, oldest first. The actor's name is copied in so
+-- the log still reads correctly after a person is removed.
+CREATE TABLE IF NOT EXISTS events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT    NOT NULL,
+    actor_id    INTEGER,
+    actor_name  TEXT    NOT NULL,
+    action      TEXT    NOT NULL,
+    summary     TEXT    NOT NULL,
+    round_id    INTEGER
+);
 ";
 
 /// Columns added after the first release, so older databases get them on open.

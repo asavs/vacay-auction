@@ -35,6 +35,35 @@ pub struct JoinRequest {
     pub email: String,
 }
 
+/// One entry in the activity log: who did what, in plain words.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Event {
+    pub id: i64,
+    /// RFC 3339, UTC.
+    pub at: String,
+    pub actor_id: Option<i64>,
+    pub actor_name: String,
+    /// Stable machine key, e.g. "bid.approved".
+    pub action: String,
+    pub summary: String,
+    pub round_id: Option<i64>,
+}
+
+/// Changes to a staff member. Omitted fields stay as they are.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StaffUpdate {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub seniority_rank: Option<i64>,
+    #[serde(default)]
+    pub allotment_days: Option<i64>,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewJoin {
     pub name: String,

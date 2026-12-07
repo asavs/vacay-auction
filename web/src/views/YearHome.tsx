@@ -74,7 +74,7 @@ export function YearHome({ me, requestedId, settings, onSwitchProfile }: {
       </div>
       {me.role === "manager" && <section className="group">
         <h2>Team</h2>
-        <div className="row"><a className="btn" href="#/staff">Staff directory</a>{addYear}</div>
+        <div className="row"><a className="btn" href="#/staff">Staff directory</a><a className="btn" href="#/activity">Activity</a>{addYear}</div>
       </section>}
       {me.role === "manager" && <section className="group">
         <h2>Manager passcode</h2>
