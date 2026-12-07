@@ -23,6 +23,8 @@ public sealed partial class ShellPage : Page
             ? ""
             : $"{user.Name} ({Display.RoleText(user.Role)})";
         StaffItem.Visibility = session.IsManager ? Visibility.Visible : Visibility.Collapsed;
+        ActivityItem.Visibility = session.IsManager ? Visibility.Visible : Visibility.Collapsed;
+        SettingsItem.Visibility = session.IsManager ? Visibility.Visible : Visibility.Collapsed;
 
         NavView.SelectedItem = RoundsItem;
         ContentFrame.Navigate(typeof(RoundsPage));
@@ -38,6 +40,12 @@ public sealed partial class ShellPage : Page
                 break;
             case "staff":
                 NavigateTo(typeof(StaffPage));
+                break;
+            case "activity":
+                NavigateTo(typeof(ActivityPage));
+                break;
+            case "settings":
+                NavigateTo(typeof(SettingsPage));
                 break;
             case "switch":
                 AppServices.RootFrame?.Navigate(typeof(LoginPage));
@@ -69,6 +77,14 @@ public sealed partial class ShellPage : Page
         if (e.SourcePageType == typeof(StaffPage))
         {
             NavView.SelectedItem = StaffItem;
+        }
+        else if (e.SourcePageType == typeof(ActivityPage))
+        {
+            NavView.SelectedItem = ActivityItem;
+        }
+        else if (e.SourcePageType == typeof(SettingsPage))
+        {
+            NavView.SelectedItem = SettingsItem;
         }
         else
         {

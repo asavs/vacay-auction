@@ -10,6 +10,9 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -33,11 +36,49 @@
                 Severity="Error"
                 Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
                 IsOpen="{x:Bind ViewModel.IsErrorOpen, Mode=TwoWay}" />
+            <InfoBar
+                Severity="Informational"
+                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}" />
             <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
         </StackPanel>
 
+        <!-- Join requests waiting on the manager -->
+        <TextBlock
+            Grid.Row="2"
+            Text="Waiting for you"
+            Style="{StaticResource SubtitleTextBlockStyle}"
+            Visibility="{x:Bind ViewModel.HasJoinRequests, Mode=OneWay}" />
+        <ListView
+            Grid.Row="3"
+            ItemsSource="{x:Bind ViewModel.JoinRequests}"
+            SelectionMode="None"
+            Visibility="{x:Bind ViewModel.HasJoinRequests, Mode=OneWay}">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="vm:JoinRequestItemViewModel">
+                    <Grid ColumnSpacing="12" Padding="0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                            <TextBlock
+                                Text="{x:Bind Detail}"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Approve" Style="{StaticResource AccentButtonStyle}"
+                                Click="OnApproveJoinClick" Tag="{x:Bind Id}" />
+                        <Button Grid.Column="2" Content="Decline" Click="OnDeclineJoinClick" Tag="{x:Bind Id}" />
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
         <!-- Add staff (manager only) -->
-        <Expander Header="Add staff" HorizontalAlignment="Stretch" Grid.Row="2" Visibility="{x:Bind ViewModel.IsManager}">
+        <Expander Header="Add staff" HorizontalAlignment="Stretch" Grid.Row="4" Visibility="{x:Bind ViewModel.IsManager}">
             <StackPanel Spacing="12">
                 <Grid ColumnSpacing="12" RowSpacing="10">
                     <Grid.ColumnDefinitions>
@@ -82,7 +123,14 @@
             </StackPanel>
         </Expander>
 
-        <ListView Grid.Row="3" ItemsSource="{x:Bind ViewModel.People}" SelectionMode="None">
+        <TextBlock Grid.Row="5" Text="Everyone" Style="{StaticResource SubtitleTextBlockStyle}" />
+
+        <ListView
+            Grid.Row="6"
+            ItemsSource="{x:Bind ViewModel.People}"
+            IsItemClickEnabled="True"
+            SelectionMode="None"
+            ItemClick="OnStaffClick">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="vm:StaffItemViewModel">
                     <StackPanel Padding="0,8" Spacing="2">

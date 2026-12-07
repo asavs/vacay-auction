@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="VacayAuction.App.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="24" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+
+        <StackPanel Grid.Row="1" Spacing="8">
+            <InfoBar
+                Severity="Error"
+                Message="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
+                IsOpen="{x:Bind ViewModel.IsErrorOpen, Mode=TwoWay}" />
+            <InfoBar
+                Severity="Informational"
+                Message="{x:Bind ViewModel.StatusMessage, Mode=OneWay}"
+                IsOpen="{x:Bind ViewModel.IsStatusOpen, Mode=TwoWay}" />
+            <ProgressBar IsIndeterminate="True" Visibility="{x:Bind ViewModel.IsBusy, Mode=OneWay}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Spacing="12">
+            <TextBlock Text="Manager passcode" Style="{StaticResource SubtitleTextBlockStyle}" />
+            <TextBlock
+                Text="Asked for whenever someone signs in as the manager. Leave empty to turn it off."
+                Style="{StaticResource BodyTextBlockStyle}"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                TextWrapping="Wrap" />
+            <PasswordBox
+                Header="Passcode"
+                PlaceholderText="New passcode"
+                Password="{x:Bind ViewModel.Passcode, Mode=TwoWay}" />
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <Button
+                    Content="Save passcode"
+                    Style="{StaticResource AccentButtonStyle}"
+                    Click="OnSaveClick" />
+                <Button Content="Turn off" Click="OnTurnOffClick" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Page>
